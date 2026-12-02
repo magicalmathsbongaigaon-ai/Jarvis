@@ -35,7 +35,7 @@ export function MorningBriefModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
-      <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/40 bg-[#040b1a]/95 shadow-[0_0_50px_rgba(0,136,255,0.35)]">
+      <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/40 bg-[var(--surface-panel)]/95 shadow-[0_0_50px_var(--theme-glow)]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-sky-500/20 px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -105,7 +105,7 @@ export function MorningBriefModal({
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-sky-500/25 bg-[#061226]/80 p-4">
+                <div className="rounded-xl border border-sky-500/25 bg-[var(--surface-raised)]/80 p-4">
                   <div className="mb-2 flex items-center gap-2 font-mono text-xs font-semibold text-cyan-300 uppercase">
                     <Calendar className="h-3.5 w-3.5" />
                     <span>Today&apos;s Calendar</span>
@@ -115,7 +115,7 @@ export function MorningBriefModal({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-sky-500/25 bg-[#061226]/80 p-4">
+                <div className="rounded-xl border border-sky-500/25 bg-[var(--surface-raised)]/80 p-4">
                   <div className="mb-2 flex items-center gap-2 font-mono text-xs font-semibold text-cyan-300 uppercase">
                     <PlaySquare className="h-3.5 w-3.5" />
                     <span>YouTube Telemetry</span>
@@ -126,7 +126,7 @@ export function MorningBriefModal({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-sky-500/30 bg-[#061226]/90 p-4">
+              <div className="rounded-xl border border-sky-500/30 bg-[var(--surface-raised)]/90 p-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-mono text-xs font-semibold text-cyan-300 uppercase">
                     <TrendingUp className="h-3.5 w-3.5" />

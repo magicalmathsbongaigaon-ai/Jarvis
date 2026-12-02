@@ -50,7 +50,7 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
         className="pointer-events-none absolute h-72 w-72 sm:h-80 sm:w-80 rounded-full blur-3xl transition-all duration-150"
         style={{
           background:
-            "radial-gradient(circle, rgba(0, 240, 255, 0.38) 0%, rgba(0, 136, 255, 0.25) 42%, transparent 72%)",
+            "radial-gradient(circle, var(--theme-glow-strong) 0%, var(--theme-glow) 42%, transparent 72%)",
           opacity: glowIntensity,
           transform: `scale(${scale * 1.08})`,
         }}
@@ -84,9 +84,9 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
         >
           <defs>
             <linearGradient id="jarvisBlueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#00f0ff" />
-              <stop offset="50%" stopColor="#0088ff" />
-              <stop offset="100%" stopColor="#1d4ed8" />
+              <stop offset="0%" stopColor="var(--jarvis-secondary)" />
+              <stop offset="50%" stopColor="var(--jarvis-primary)" />
+              <stop offset="100%" stopColor="var(--jarvis-primary)" />
             </linearGradient>
           </defs>
           <circle
@@ -104,7 +104,7 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
             cy="120"
             r="102"
             fill="none"
-            stroke="#38bdf8"
+            stroke="var(--jarvis-primary)"
             strokeWidth="2.5"
             strokeDasharray="48 18 12 18"
             opacity="0.85"
@@ -121,7 +121,7 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
             cy="120"
             r="84"
             fill="none"
-            stroke="#00f0ff"
+            stroke="var(--jarvis-secondary)"
             strokeWidth="2"
             strokeDasharray="16 14"
             opacity="0.7"
@@ -131,7 +131,7 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
             cy="120"
             r="72"
             fill="none"
-            stroke="#0088ff"
+            stroke="var(--jarvis-primary)"
             strokeWidth="4"
             strokeDasharray="28 24"
             opacity="0.85"
@@ -142,9 +142,9 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
         <div
           className="absolute h-36 w-36 sm:h-40 sm:w-40 rounded-full border-2 border-cyan-300/60 transition-all duration-75"
           style={{
-            boxShadow: `0 0 ${24 + clampedLevel * 45}px rgba(0, 200, 255, ${
-              0.45 + clampedLevel * 0.5
-            }), inset 0 0 ${18 + clampedLevel * 30}px rgba(0, 136, 255, 0.55)`,
+            boxShadow: `0 0 ${24 + clampedLevel * 45}px color-mix(in srgb, var(--jarvis-secondary) ${
+              45 + clampedLevel * 50
+            }%, transparent), inset 0 0 ${18 + clampedLevel * 30}px var(--theme-glow)`,
           }}
         />
 
@@ -154,16 +154,16 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
             state === "idle" || state === "armed" ? "animate-core-pulse" : ""
           }`}
           style={{
-            boxShadow: `0 0 ${30 + clampedLevel * 55}px rgba(0, 224, 255, ${
-              0.6 + clampedLevel * 0.4
-            }), inset 0 0 24px rgba(186, 230, 253, 0.65)`,
+            boxShadow: `0 0 ${30 + clampedLevel * 55}px color-mix(in srgb, var(--jarvis-secondary) ${
+              60 + clampedLevel * 40
+            }%, transparent), inset 0 0 24px var(--theme-glow-strong)`,
           }}
         >
           <div
             className="h-10 w-10 sm:h-12 sm:w-12 rounded-full bg-gradient-to-tr from-sky-400 via-cyan-200 to-white transition-transform duration-75"
             style={{
               transform: `scale(${1 + clampedLevel * 0.35})`,
-              boxShadow: "0 0 24px #00f0ff, 0 0 48px #0088ff",
+              boxShadow: "0 0 24px var(--jarvis-secondary), 0 0 48px var(--jarvis-primary)",
             }}
           />
         </div>
@@ -174,9 +174,9 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
         <span
           className={`h-2 w-2 rounded-full ${
             state === "listening"
-              ? "bg-cyan-300 shadow-[0_0_10px_#00f0ff] animate-ping"
+              ? "bg-cyan-300 shadow-[0_0_10px_var(--jarvis-secondary)] animate-ping"
               : state === "speaking"
-                ? "bg-sky-300 shadow-[0_0_10px_#38bdf8]"
+                ? "bg-sky-300 shadow-[0_0_10px_var(--jarvis-primary)]"
                 : state === "thinking"
                   ? "bg-blue-400 animate-pulse"
                   : state === "armed"

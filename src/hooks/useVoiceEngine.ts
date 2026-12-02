@@ -30,6 +30,7 @@ interface SpeechRecognitionLike extends EventTarget {
   interimResults: boolean;
   lang: string;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onstart: (() => void) | null;
   onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -73,6 +74,7 @@ export function useVoiceEngine({
   const [interimTranscript, setInterimTranscript] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [isWakeReady, setIsWakeReady] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const generationRef = useRef(0);
@@ -80,6 +82,7 @@ export function useVoiceEngine({
   const modeRef = useRef<"off" | "wake" | "direct">("off");
   const wakeActiveWindowUntilRef = useRef<number>(0);
   const wakeAcknowledgedRef = useRef(false);
+  const permissionBlockedRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const pausedRef = useRef(paused);
   const wakeWordEnabledRef = useRef(wakeWordEnabled);
@@ -101,6 +104,7 @@ export function useVoiceEngine({
   // Called by the enable/microphone button so mobile browsers can unlock
   // audio during a user gesture, before the wake phrase arrives.
   const prepareVoice = useCallback(() => {
+    permissionBlockedRef.current = false;
     try {
       if (!audioCtxRef.current || audioCtxRef.current.state === "closed") audioCtxRef.current = new window.AudioContext();
       if (audioCtxRef.current.state === "suspended") void audioCtxRef.current.resume().catch(() => {});
@@ -178,6 +182,7 @@ export function useVoiceEngine({
     recognitionRef.current = null;
     if (old) {
       old.onresult = null;
+      old.onstart = null;
       old.onerror = null;
       old.onend = null;
       try {
@@ -195,13 +200,14 @@ export function useVoiceEngine({
     wakeAcknowledgedRef.current = false;
     detachAndAbortCurrent();
     setIsListening(false);
+    setIsWakeReady(false);
     setInterimTranscript("");
   }, [detachAndAbortCurrent]);
 
   const startRecognition = useCallback(
     (mode: "wake" | "direct") => {
       const Ctor = getSpeechRecognitionCtor();
-      if (!Ctor || pausedRef.current || isSpeakingRef.current) return;
+      if (!Ctor || pausedRef.current || isSpeakingRef.current || (mode === "wake" && permissionBlockedRef.current)) return;
 
       const myGen = ++generationRef.current;
       detachAndAbortCurrent();
@@ -211,6 +217,10 @@ export function useVoiceEngine({
       rec.interimResults = true;
       rec.lang = lang;
       modeRef.current = mode;
+      setIsWakeReady(false);
+      rec.onstart = () => {
+        if (myGen === generationRef.current) setIsWakeReady(mode === "wake");
+      };
 
       const dispatchCommand = (command: string) => {
         // Detach the old recognizer so a late final result cannot dispatch twice.
@@ -220,6 +230,7 @@ export function useVoiceEngine({
         wakeAcknowledgedRef.current = false;
         setInterimTranscript("");
         setIsListening(false);
+        setIsWakeReady(false);
         modeRef.current = "off";
         onCommandRef.current(command);
         // Direct-listen previously detached onend and never rearmed when
@@ -299,11 +310,13 @@ export function useVoiceEngine({
       rec.onerror = (ev) => {
         if (myGen !== generationRef.current) return;
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          permissionBlockedRef.current = true;
           setVoiceError(
             "Microphone permission denied. Please allow mic access in your browser."
           );
           modeRef.current = "off";
           setIsListening(false);
+          setIsWakeReady(false);
         } else if (ev.error !== "no-speech" && ev.error !== "aborted") {
           setVoiceError(`Voice recognition error: ${ev.error}`);
         }
@@ -311,6 +324,7 @@ export function useVoiceEngine({
 
       rec.onend = () => {
         if (myGen !== generationRef.current || modeRef.current === "off") return;
+        setIsWakeReady(false);
 
         if (mode === "direct") {
           setIsListening(false);
@@ -406,6 +420,7 @@ export function useVoiceEngine({
 
   const startDirectListening = useCallback(() => {
     setVoiceError(null);
+    permissionBlockedRef.current = false;
     prepareVoice();
     stopSpeaking();
     if (isListening && modeRef.current === "direct") {
@@ -424,6 +439,38 @@ export function useVoiceEngine({
     wakeWordEnabled,
     prepareVoice,
   ]);
+
+  useEffect(() => {
+    const resume = () => {
+      if (document.visibilityState === "hidden") {
+        stopRecognition();
+        return;
+      }
+      if (wakeWordEnabledRef.current && !pausedRef.current && !isSpeakingRef.current
+        && !permissionBlockedRef.current && !recognitionRef.current) {
+        startRecognitionRef.current("wake");
+      }
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+    };
+  }, [stopRecognition]);
+
+  useEffect(() => () => {
+    generationRef.current += 1;
+    modeRef.current = "off";
+    detachAndAbortCurrent();
+    speechGenerationRef.current += 1;
+    ttsAbortRef.current?.abort();
+    audioRef.current?.pause();
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    window.speechSynthesis?.cancel();
+    void audioCtxRef.current?.close().catch(() => {});
+  }, [detachAndAbortCurrent]);
 
   const speakWithBrowserFallback = useCallback(
     (text: string) => {
@@ -670,6 +717,7 @@ export function useVoiceEngine({
   return {
     speechSupported,
     isListening,
+    isWakeReady,
     isSpeaking,
     interimTranscript,
     audioLevel,

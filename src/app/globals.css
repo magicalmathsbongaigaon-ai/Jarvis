@@ -3,11 +3,68 @@
 :root {
   --background: #02050d;
   --foreground: #e6f4ff;
-  --jarvis-blue: #0088ff;
-  --jarvis-cyan: #00f0ff;
+  --jarvis-primary: #0088ff;
+  --jarvis-secondary: #00f0ff;
+  --jarvis-blue: var(--jarvis-primary);
+  --jarvis-cyan: var(--jarvis-secondary);
+  --surface-base: color-mix(in srgb, var(--jarvis-primary) 4%, var(--background));
+  --surface-panel: color-mix(in srgb, var(--jarvis-primary) 7%, var(--background));
+  --surface-raised: color-mix(in srgb, var(--jarvis-primary) 12%, var(--background));
+  --theme-glow: color-mix(in srgb, var(--jarvis-primary) 30%, transparent);
+  --theme-glow-strong: color-mix(in srgb, var(--jarvis-secondary) 40%, transparent);
+  color-scheme: dark;
+}
+
+:root[data-jarvis-theme="violet"] {
+  --jarvis-primary: #a855f7; --jarvis-secondary: #f472d0; --background: #090413; --foreground: #f5edff;
+}
+:root[data-jarvis-theme="emerald"] {
+  --jarvis-primary: #10b981; --jarvis-secondary: #67f5c0; --background: #020c09; --foreground: #e3fff3;
+}
+:root[data-jarvis-theme="amber"] {
+  --jarvis-primary: #f59e0b; --jarvis-secondary: #ffb86b; --background: #100a03; --foreground: #fff3dc;
+}
+:root[data-jarvis-theme="crimson"] {
+  --jarvis-primary: #f43f5e; --jarvis-secondary: #fbbf24; --background: #100407; --foreground: #fff0ed;
+}
+:root[data-jarvis-theme="silver"] {
+  --jarvis-primary: #94a3b8; --jarvis-secondary: #e2f3ff; --background: #070a0f; --foreground: #f1f5f9;
 }
 
 @theme inline {
+  --color-sky-50: color-mix(in srgb, var(--jarvis-primary) 8%, white);
+  --color-sky-100: color-mix(in srgb, var(--jarvis-primary) 18%, white);
+  --color-sky-200: color-mix(in srgb, var(--jarvis-primary) 35%, white);
+  --color-sky-300: color-mix(in srgb, var(--jarvis-primary) 60%, white);
+  --color-sky-400: color-mix(in srgb, var(--jarvis-primary) 82%, white);
+  --color-sky-500: color-mix(in srgb, var(--jarvis-primary) 100%, var(--background));
+  --color-sky-600: color-mix(in srgb, var(--jarvis-primary) 85%, var(--background));
+  --color-sky-700: color-mix(in srgb, var(--jarvis-primary) 65%, var(--background));
+  --color-sky-800: color-mix(in srgb, var(--jarvis-primary) 45%, var(--background));
+  --color-sky-900: color-mix(in srgb, var(--jarvis-primary) 25%, var(--background));
+  --color-sky-950: color-mix(in srgb, var(--jarvis-primary) 12%, var(--background));
+  --color-blue-50: color-mix(in srgb, var(--jarvis-primary) 8%, white);
+  --color-blue-100: color-mix(in srgb, var(--jarvis-primary) 18%, white);
+  --color-blue-200: color-mix(in srgb, var(--jarvis-primary) 35%, white);
+  --color-blue-300: color-mix(in srgb, var(--jarvis-primary) 60%, white);
+  --color-blue-400: color-mix(in srgb, var(--jarvis-primary) 82%, white);
+  --color-blue-500: color-mix(in srgb, var(--jarvis-primary) 100%, var(--background));
+  --color-blue-600: color-mix(in srgb, var(--jarvis-primary) 85%, var(--background));
+  --color-blue-700: color-mix(in srgb, var(--jarvis-primary) 65%, var(--background));
+  --color-blue-800: color-mix(in srgb, var(--jarvis-primary) 45%, var(--background));
+  --color-blue-900: color-mix(in srgb, var(--jarvis-primary) 25%, var(--background));
+  --color-blue-950: color-mix(in srgb, var(--jarvis-primary) 12%, var(--background));
+  --color-cyan-50: color-mix(in srgb, var(--jarvis-secondary) 8%, white);
+  --color-cyan-100: color-mix(in srgb, var(--jarvis-secondary) 18%, white);
+  --color-cyan-200: color-mix(in srgb, var(--jarvis-secondary) 35%, white);
+  --color-cyan-300: color-mix(in srgb, var(--jarvis-secondary) 60%, white);
+  --color-cyan-400: color-mix(in srgb, var(--jarvis-secondary) 82%, white);
+  --color-cyan-500: color-mix(in srgb, var(--jarvis-secondary) 100%, var(--background));
+  --color-cyan-600: color-mix(in srgb, var(--jarvis-secondary) 85%, var(--background));
+  --color-cyan-700: color-mix(in srgb, var(--jarvis-secondary) 65%, var(--background));
+  --color-cyan-800: color-mix(in srgb, var(--jarvis-secondary) 45%, var(--background));
+  --color-cyan-900: color-mix(in srgb, var(--jarvis-secondary) 25%, var(--background));
+  --color-cyan-950: color-mix(in srgb, var(--jarvis-secondary) 12%, var(--background));
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
@@ -16,18 +73,18 @@
 
 html,
 body {
-  background: #02050d;
-  color: #e6f4ff;
+  background: var(--background);
+  color: var(--foreground);
   overflow-x: hidden;
 }
 
 /* Futuristic HUD grid backdrop */
 .hud-grid {
   background-image:
-    radial-gradient(circle at 50% 24%, rgba(0, 136, 255, 0.16), transparent 55%),
-    radial-gradient(circle at 50% 24%, rgba(0, 240, 255, 0.08), transparent 36%),
-    linear-gradient(rgba(0, 162, 255, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 162, 255, 0.04) 1px, transparent 1px);
+    radial-gradient(circle at 50% 24%, color-mix(in srgb, var(--jarvis-primary) 16%, transparent), transparent 55%),
+    radial-gradient(circle at 50% 24%, color-mix(in srgb, var(--jarvis-secondary) 8%, transparent), transparent 36%),
+    linear-gradient(color-mix(in srgb, var(--jarvis-primary) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--jarvis-primary) 5%, transparent) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
 }
 
@@ -99,14 +156,19 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(2, 8, 20, 0.6);
+  background: var(--surface-base);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 136, 255, 0.35);
+  background: var(--theme-glow);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 240, 255, 0.55);
+  background: var(--theme-glow-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin-slow, .animate-spin-fast, .animate-spin-reverse,
+  .animate-core-pulse, .animate-listen-wave { animation: none; }
 }

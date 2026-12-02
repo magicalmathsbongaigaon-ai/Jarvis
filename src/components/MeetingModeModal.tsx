@@ -203,7 +203,7 @@ export function MeetingModeModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/40 bg-[#040b1a]/95 shadow-[0_0_50px_rgba(0,136,255,0.35)]">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-cyan-400/40 bg-[var(--surface-panel)]/95 shadow-[0_0_50px_var(--theme-glow)]">
         <div className="flex items-center justify-between border-b border-sky-500/20 px-5 py-4">
           <div>
             <h2 className="font-mono text-sm font-bold tracking-[0.16em] text-cyan-200 uppercase">
@@ -227,13 +227,13 @@ export function MeetingModeModal({
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {/* Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/25 bg-[#061226]/90 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/25 bg-[var(--surface-raised)]/90 p-3.5">
             <div className="flex items-center gap-3">
               <button
                 onClick={recording ? stopListening : startListening}
                 className={`flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
                   recording
-                    ? "border border-cyan-300 bg-cyan-500/25 text-white shadow-[0_0_20px_rgba(0,240,255,0.45)]"
+                    ? "border border-cyan-300 bg-cyan-500/25 text-white shadow-[0_0_20px_var(--theme-glow)]"
                     : "border border-sky-400/50 bg-sky-500/20 text-cyan-100 hover:bg-sky-500/30"
                 }`}
               >
@@ -258,7 +258,7 @@ export function MeetingModeModal({
             <button
               onClick={handleSummarize}
               disabled={summarizing || (!transcript.trim() && !interim.trim())}
-              className="flex items-center gap-2 rounded-full border border-cyan-400/60 bg-gradient-to-r from-sky-600 to-cyan-500 px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(0,136,255,0.4)] hover:brightness-110 disabled:opacity-40 cursor-pointer"
+              className="flex items-center gap-2 rounded-full border border-cyan-400/60 bg-gradient-to-r from-sky-600 to-cyan-500 px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_var(--theme-glow)] hover:brightness-110 disabled:opacity-40 cursor-pointer"
             >
               {summarizing ? (
                 <>
@@ -287,7 +287,7 @@ export function MeetingModeModal({
               onChange={(e) => setTranscript(e.target.value)}
               rows={6}
               placeholder="Put your call on speaker and tap 'Start Listening' — or paste meeting notes here..."
-              className="w-full rounded-xl border border-sky-500/30 bg-[#020814] p-3 text-xs leading-relaxed text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
+              className="w-full rounded-xl border border-sky-500/30 bg-[var(--surface-base)] p-3 text-xs leading-relaxed text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
             />
             {interim && (
               <p className="mt-1.5 font-mono text-[11px] text-cyan-300/80">
@@ -298,7 +298,7 @@ export function MeetingModeModal({
 
           {/* Result */}
           {result && (
-            <div className="space-y-3 rounded-xl border border-cyan-400/40 bg-[#06152e]/90 p-4">
+            <div className="space-y-3 rounded-xl border border-cyan-400/40 bg-[var(--surface-raised)]/90 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-cyan-200">
                   <CheckCircle2 className="h-4 w-4 text-cyan-400" />
@@ -339,7 +339,7 @@ export function MeetingModeModal({
                     {result.actionItems.map((item, i) => (
                       <li
                         key={i}
-                        className="rounded-lg border border-sky-500/25 bg-[#030b1a] px-3 py-2 text-xs text-sky-100"
+                        className="rounded-lg border border-sky-500/25 bg-[var(--surface-base)] px-3 py-2 text-xs text-sky-100"
                       >
                         <span className="font-medium text-cyan-200">
                           {item.task}

@@ -239,7 +239,7 @@ export default function WorkspacePage() {
         )}
 
         {/* Google OAuth Connection Panel */}
-        <section className="rounded-2xl border border-sky-500/30 bg-[#040c1b]/90 p-5 shadow-[0_0_30px_rgba(0,136,255,0.12)]">
+        <section className="rounded-2xl border border-sky-500/30 bg-[var(--surface-panel)]/90 p-5 shadow-[0_0_30px_var(--theme-glow)]">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-400/40 bg-sky-500/15 text-cyan-300">
@@ -265,7 +265,7 @@ export default function WorkspacePage() {
               ) : !status.google.connected ? (
                 <a
                   href="/api/auth/google?mode=readonly&next=/workspace"
-                  className="rounded-full bg-gradient-to-r from-sky-600 to-cyan-500 px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(0,136,255,0.4)] hover:brightness-110"
+                  className="rounded-full bg-gradient-to-r from-sky-600 to-cyan-500 px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_var(--theme-glow)] hover:brightness-110"
                 >
                   Connect Google (Read-Only First)
                 </a>
@@ -314,7 +314,7 @@ export default function WorkspacePage() {
         {status?.google.connected && (
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Google Calendar Section */}
-            <section className="flex flex-col gap-4 rounded-2xl border border-sky-500/25 bg-[#040c1b]/85 p-5">
+            <section className="flex flex-col gap-4 rounded-2xl border border-sky-500/25 bg-[var(--surface-panel)]/85 p-5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 font-mono text-sm font-bold tracking-[0.14em] text-cyan-200 uppercase">
                   <Calendar className="h-4 w-4 text-cyan-400" />
@@ -331,7 +331,7 @@ export default function WorkspacePage() {
                   value={quickEventPrompt}
                   onChange={(e) => setQuickEventPrompt(e.target.value)}
                   placeholder='e.g. "meeting kal 4 baje set karo"'
-                  className="flex-1 rounded-xl border border-sky-500/30 bg-[#020814] px-3 py-2 text-xs text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
+                  className="flex-1 rounded-xl border border-sky-500/30 bg-[var(--surface-base)] px-3 py-2 text-xs text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -364,7 +364,7 @@ export default function WorkspacePage() {
                   events.map((ev) => (
                     <div
                       key={ev.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-sky-500/20 bg-[#061226]/90 p-3"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-sky-500/20 bg-[var(--surface-raised)]/90 p-3"
                     >
                       <div>
                         <div className="text-sm font-medium text-sky-50">
@@ -397,7 +397,7 @@ export default function WorkspacePage() {
             </section>
 
             {/* YouTube Channel Stats & Videos */}
-            <section className="flex flex-col gap-4 rounded-2xl border border-sky-500/25 bg-[#040c1b]/85 p-5">
+            <section className="flex flex-col gap-4 rounded-2xl border border-sky-500/25 bg-[var(--surface-panel)]/85 p-5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 font-mono text-sm font-bold tracking-[0.14em] text-cyan-200 uppercase">
                   <PlaySquare className="h-4 w-4 text-cyan-400" />
@@ -433,7 +433,7 @@ export default function WorkspacePage() {
 
               {channel && (
                 <div className="grid grid-cols-3 gap-2.5">
-                  <div className="rounded-xl border border-sky-500/25 bg-[#061226] p-3 text-center">
+                  <div className="rounded-xl border border-sky-500/25 bg-[var(--surface-raised)] p-3 text-center">
                     <div className="font-mono text-lg font-bold text-cyan-200">
                       {Number(channel.subscriberCount).toLocaleString()}
                     </div>
@@ -441,7 +441,7 @@ export default function WorkspacePage() {
                       Subscribers
                     </div>
                   </div>
-                  <div className="rounded-xl border border-sky-500/25 bg-[#061226] p-3 text-center">
+                  <div className="rounded-xl border border-sky-500/25 bg-[var(--surface-raised)] p-3 text-center">
                     <div className="font-mono text-lg font-bold text-cyan-200">
                       {Number(channel.viewCount).toLocaleString()}
                     </div>
@@ -449,7 +449,7 @@ export default function WorkspacePage() {
                       Total Views
                     </div>
                   </div>
-                  <div className="rounded-xl border border-sky-500/25 bg-[#061226] p-3 text-center">
+                  <div className="rounded-xl border border-sky-500/25 bg-[var(--surface-raised)] p-3 text-center">
                     <div className="font-mono text-lg font-bold text-cyan-200">
                       {Number(channel.videoCount).toLocaleString()}
                     </div>
@@ -468,7 +468,7 @@ export default function WorkspacePage() {
                   {videos.slice(0, 4).map((v) => (
                     <div
                       key={v.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/20 bg-[#061226]/80 px-3 py-2 text-xs"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/20 bg-[var(--surface-raised)]/80 px-3 py-2 text-xs"
                     >
                       <span className="truncate font-medium text-sky-100">
                         {v.title}
@@ -489,7 +489,7 @@ export default function WorkspacePage() {
                   {comments.slice(0, 3).map((c) => (
                     <div
                       key={c.id}
-                      className="rounded-xl border border-sky-500/20 bg-[#061226]/70 p-2.5 text-xs"
+                      className="rounded-xl border border-sky-500/20 bg-[var(--surface-raised)]/70 p-2.5 text-xs"
                     >
                       <div className="font-semibold text-cyan-200">
                         {c.authorName}
@@ -509,7 +509,7 @@ export default function WorkspacePage() {
         {(videoIdeas.length > 0 || replyDrafts.length > 0) && (
           <div className="grid gap-6 lg:grid-cols-2">
             {videoIdeas.length > 0 && (
-              <section className="space-y-3 rounded-2xl border border-cyan-400/30 bg-[#040c1b]/90 p-5">
+              <section className="space-y-3 rounded-2xl border border-cyan-400/30 bg-[var(--surface-panel)]/90 p-5">
                 <h3 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-[0.15em] text-cyan-200">
                   <Sparkles className="h-4 w-4 text-cyan-400" />
                   <span>Suggested Video Ideas &amp; Titles</span>
@@ -517,7 +517,7 @@ export default function WorkspacePage() {
                 {videoIdeas.map((idea, i) => (
                   <div
                     key={i}
-                    className="rounded-xl border border-sky-500/25 bg-[#061329] p-3.5"
+                    className="rounded-xl border border-sky-500/25 bg-[var(--surface-raised)] p-3.5"
                   >
                     <div className="text-sm font-semibold text-cyan-100">
                       {idea.title}
@@ -532,7 +532,7 @@ export default function WorkspacePage() {
             )}
 
             {replyDrafts.length > 0 && (
-              <section className="space-y-3 rounded-2xl border border-cyan-400/30 bg-[#040c1b]/90 p-5">
+              <section className="space-y-3 rounded-2xl border border-cyan-400/30 bg-[var(--surface-panel)]/90 p-5">
                 <h3 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-[0.15em] text-cyan-200">
                   <MessageSquare className="h-4 w-4 text-cyan-400" />
                   <span>Drafted Comment Replies (Requires Boss Approval)</span>
@@ -540,7 +540,7 @@ export default function WorkspacePage() {
                 {replyDrafts.map((draft) => (
                   <div
                     key={draft.commentId}
-                    className="space-y-2 rounded-xl border border-sky-500/25 bg-[#061329] p-3.5"
+                    className="space-y-2 rounded-xl border border-sky-500/25 bg-[var(--surface-raised)] p-3.5"
                   >
                     <div className="text-[11px] text-sky-400">
                       <span className="font-semibold text-cyan-200">
@@ -565,7 +565,7 @@ export default function WorkspacePage() {
                         );
                       }}
                       rows={2}
-                      className="w-full rounded-lg border border-sky-500/30 bg-[#020814] p-2 text-xs text-sky-100 focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+                      className="w-full rounded-lg border border-sky-500/30 bg-[var(--surface-base)] p-2 text-xs text-sky-100 focus:border-cyan-400 focus:outline-none disabled:opacity-60"
                     />
                     <div className="flex justify-end">
                       {draft.posted ? (

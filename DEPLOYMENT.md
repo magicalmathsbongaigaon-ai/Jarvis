@@ -29,6 +29,10 @@ Website commands on phones and installed PWAs use regular navigation instead of 
 
 Free voice (device) is the default. It prefers a local male voice in the selected language, applies a lower pitch, and never calls ElevenLabs, including when device speech is unavailable. Voice availability and sound depend on the device. The optional ElevenLabs mode uses `ELEVENLABS_VOICE_ID`, consumes provider credits, and shows provider errors without silently replacing the voice. Voice preferences from the previous release are reset to the user-requested free mode on this update. Enabling Hey Jarvis or tapping the microphone unlocks a short local wake acknowledgement tone; commands still wait for final speech recognition to avoid executing incomplete speech. Browser recognition and model response times still vary with the device and connection.
 
+Hey Jarvis is ON by default on the Core screen and remembers an explicit OFF choice on the device. Microphone permission and, on some browsers, an initial microphone tap are still required. Recognition rearms after replies and when the Core screen returns to the foreground; it pauses while hidden and does not run with the app closed or the phone locked. The WAKE READY status appears only once the speech recognition service has started. Permission denial does not trigger a repeated prompt loop.
+
+The header Theme picker offers Electric Blue, Nebula (violet/pink), Matrix (emerald/mint), Solar (amber/orange), Iron Core (crimson/gold), and Lunar (silver/ice blue). Themes recolor controls, text accents, backgrounds, core rings and glows across Core, Workspace, Memory and dialogs. The choice is stored locally, restored before hydration, and synced between tabs on the same origin.
+
 ## Validation
 
 Use Node.js 24 LTS, then run `npm ci`, `npm test`, `npm run lint`, and `npm run build`.

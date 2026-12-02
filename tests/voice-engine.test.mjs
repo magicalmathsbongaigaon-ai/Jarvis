@@ -12,10 +12,12 @@ const compiled = ts.transpileModule(readFileSync(new URL("../src/hooks/useVoiceE
 // Browser recognition timing itself requires a microphone/device test.
 function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ localService: false, lang: "en-IN", name: "Remote" }, { localService: true, lang: "en-IN", name: "Device" }], deviceSpeechAvailable = true } = {}) {
   const effects = [], recognizers = [], commands = [], utterances = [], states = [], timers = new Map();
+  const listeners = new Map();
+  const testDocument = { visibilityState: "visible", addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name) => listeners.delete(name) };
   let tick = 0, nextTimer = 0, beeps = 0, requests = 0;
   class Recognizer {
     constructor() { recognizers.push(this); }
-    start() { this.started = true; }
+    start() { this.started = true; this.onstart?.(); }
     abort() { this.aborted = true; }
     result(text, isFinal = false) {
       this.onresult?.({ resultIndex: 0, results: [{ 0: { transcript: text }, isFinal }] });
@@ -26,6 +28,7 @@ function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ loc
     createOscillator() { return { frequency: {}, connect() {}, disconnect() {}, start() { beeps++; }, stop() {} }; }
     createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() {} }; }
     resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
   }
   const synth = { getVoices: () => voices, cancel() {}, speak(utterance) { utterances.push(utterance); } };
   const hooks = {
@@ -36,7 +39,8 @@ function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ loc
   const hookModule = { exports: {} };
   vm.runInNewContext(compiled, {
     module: hookModule, exports: hookModule.exports, require: (name) => { assert.equal(name, "react"); return hooks; },
-    window: { SpeechRecognition: Recognizer, AudioContext, ...(deviceSpeechAvailable ? { speechSynthesis: synth } : {}) },
+    window: { SpeechRecognition: Recognizer, AudioContext, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name) => listeners.delete(name), ...(deviceSpeechAvailable ? { speechSynthesis: synth } : {}) },
+    document: testDocument,
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     fetch: async () => { requests++; throw new Error("Unexpected network request"); },
     setTimeout: (callback, delay = 0) => { const id = ++nextTimer; timers.set(id, { callback, at: tick + delay }); return id; },
@@ -44,12 +48,12 @@ function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ loc
     AbortController, console,
   });
   const engine = hookModule.exports.useVoiceEngine({ lang: "en-IN", wakeWordEnabled, useBrowserVoice, onCommand: (command) => commands.push(command) });
-  effects.forEach((effect) => effect());
+  const cleanups = effects.map((effect) => effect()).filter((cleanup) => typeof cleanup === "function");
   function advance(ms) {
     tick += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= tick) { timers.delete(id); timer.callback(); }
   }
-  return { engine, advance, recognizers, commands, utterances, states, get beeps() { return beeps; }, get requests() { return requests; } };
+  return { engine, advance, recognizers, commands, utterances, states, unmount: () => cleanups.forEach((cleanup) => cleanup()), visibility: (value) => { testDocument.visibilityState = value; listeners.get("visibilitychange")?.(); }, get beeps() { return beeps; }, get requests() { return requests; } };
 }
 
 test("wake acknowledgement occurs on interim speech without sending an unfinished command", () => {
@@ -151,4 +155,38 @@ test("an initially empty voice catalog can still use the device default", async 
   await app.engine.speak("Ready, Boss.");
   assert.equal(app.utterances.length, 1);
   assert.equal(app.requests, 0);
+});
+
+test("wake listening resumes when the foreground screen returns", () => {
+  const app = setup();
+  app.advance(20);
+  assert.equal(app.states[5], true);
+  app.visibility("hidden");
+  assert.equal(app.recognizers[0].aborted, true);
+  assert.equal(app.states[5], false);
+  app.visibility("visible");
+  assert.equal(app.recognizers.length, 2);
+  assert.equal(app.states[5], true);
+});
+
+test("returning to the app respects wake OFF and microphone denial", () => {
+  const off = setup({ wakeWordEnabled: false });
+  off.advance(20);
+  off.visibility("hidden"); off.visibility("visible");
+  assert.equal(off.recognizers.length, 0);
+  const blocked = setup(); blocked.advance(20);
+  blocked.recognizers[0].onerror({ error: "not-allowed" });
+  blocked.visibility("hidden"); blocked.visibility("visible");
+  assert.equal(blocked.recognizers.length, 1);
+});
+
+test("leaving the Core screen releases its microphone and restart timers", () => {
+  const app = setup(); app.advance(20);
+  const rec = app.recognizers[0];
+  rec.onend();
+  app.unmount();
+  app.advance(1000);
+  assert.equal(rec.aborted, true);
+  assert.equal(rec.onresult, null);
+  assert.equal(app.recognizers.length, 1);
 });

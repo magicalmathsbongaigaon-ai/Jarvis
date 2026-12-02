@@ -236,19 +236,19 @@ export default function MemoryPage() {
         {/* Add Memory Form */}
         <form
           onSubmit={handleAddMemory}
-          className="flex flex-col gap-2.5 rounded-2xl border border-sky-500/25 bg-[#040c1b]/85 p-4 sm:flex-row"
+          className="flex flex-col gap-2.5 rounded-2xl border border-sky-500/25 bg-[var(--surface-panel)]/85 p-4 sm:flex-row"
         >
           <input
             type="text"
             value={newContent}
             onChange={(e) => setNewContent(e.target.value)}
             placeholder="Teach Jarvis something... e.g. 'My channel covers AI & tech tutorials in Hinglish'"
-            className="flex-1 rounded-xl border border-sky-500/30 bg-[#020712] px-3.5 py-2 text-sm text-sky-50 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
+            className="flex-1 rounded-xl border border-sky-500/30 bg-[var(--surface-base)] px-3.5 py-2 text-sm text-sky-50 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
           />
           <select
             value={newCategory}
             onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
-            className="rounded-xl border border-sky-500/30 bg-[#020712] px-3 py-2 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
+            className="rounded-xl border border-sky-500/30 bg-[var(--surface-base)] px-3 py-2 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
           >
             {CATEGORIES.filter((c) => c.value !== "all").map((c) => (
               <option key={c.value} value={c.value}>
@@ -285,7 +285,7 @@ export default function MemoryPage() {
             ))}
           </div>
 
-          <div className="flex items-center gap-2 rounded-full border border-sky-500/30 bg-[#020814] px-3 py-1.5">
+          <div className="flex items-center gap-2 rounded-full border border-sky-500/30 bg-[var(--surface-base)] px-3 py-1.5">
             <Search className="h-3.5 w-3.5 text-sky-400" />
             <input
               type="text"
@@ -300,14 +300,14 @@ export default function MemoryPage() {
         {/* Memory Cards */}
         <div className="grid gap-3 sm:grid-cols-2">
           {filteredMemories.length === 0 ? (
-            <div className="col-span-full rounded-2xl border border-sky-500/20 bg-[#040c1b]/60 p-8 text-center text-sm text-sky-400">
+            <div className="col-span-full rounded-2xl border border-sky-500/20 bg-[var(--surface-panel)]/60 p-8 text-center text-sm text-sky-400">
               No memories here yet, Boss. Chat with Jarvis or add one above.
             </div>
           ) : (
             filteredMemories.map((mem) => (
               <div
                 key={mem.id}
-                className="flex flex-col justify-between gap-3 rounded-2xl border border-sky-500/25 bg-[#040d1e]/90 p-4 hover:border-cyan-400/45 transition-colors"
+                className="flex flex-col justify-between gap-3 rounded-2xl border border-sky-500/25 bg-[var(--surface-panel)]/90 p-4 hover:border-cyan-400/45 transition-colors"
               >
                 {editingId === mem.id ? (
                   <div className="space-y-2.5">
@@ -315,7 +315,7 @@ export default function MemoryPage() {
                       value={editContent}
                       onChange={(e) => setEditContent(e.target.value)}
                       rows={3}
-                      className="w-full rounded-xl border border-cyan-400/50 bg-[#020814] p-2.5 text-xs text-sky-100 focus:outline-none"
+                      className="w-full rounded-xl border border-cyan-400/50 bg-[var(--surface-base)] p-2.5 text-xs text-sky-100 focus:outline-none"
                     />
                     <div className="flex items-center justify-between gap-2">
                       <select
@@ -323,7 +323,7 @@ export default function MemoryPage() {
                         onChange={(e) =>
                           setEditCategory(e.target.value as MemoryCategory)
                         }
-                        className="rounded-lg border border-sky-500/30 bg-[#020814] px-2.5 py-1 text-xs text-sky-200"
+                        className="rounded-lg border border-sky-500/30 bg-[var(--surface-base)] px-2.5 py-1 text-xs text-sky-200"
                       >
                         {CATEGORIES.filter((c) => c.value !== "all").map((c) => (
                           <option key={c.value} value={c.value}>
@@ -398,7 +398,7 @@ export default function MemoryPage() {
         </div>
 
         {/* Stock Watchlist Section */}
-        <section className="rounded-2xl border border-sky-500/25 bg-[#040c1b]/85 p-5">
+        <section className="rounded-2xl border border-sky-500/25 bg-[var(--surface-panel)]/85 p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="flex items-center gap-2 font-mono text-sm font-bold tracking-[0.14em] text-cyan-200 uppercase">
@@ -420,14 +420,14 @@ export default function MemoryPage() {
               value={tickerSymbol}
               onChange={(e) => setTickerSymbol(e.target.value)}
               placeholder="Ticker e.g. INFY.NS or TSLA"
-              className="rounded-xl border border-sky-500/30 bg-[#020712] px-3 py-2 text-xs text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
+              className="rounded-xl border border-sky-500/30 bg-[var(--surface-base)] px-3 py-2 text-xs text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
             />
             <input
               type="text"
               value={tickerName}
               onChange={(e) => setTickerName(e.target.value)}
               placeholder="Company name (optional)"
-              className="flex-1 rounded-xl border border-sky-500/30 bg-[#020712] px-3 py-2 text-xs text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
+              className="flex-1 rounded-xl border border-sky-500/30 bg-[var(--surface-base)] px-3 py-2 text-xs text-sky-100 placeholder:text-sky-500/50 focus:border-cyan-400 focus:outline-none"
             />
             <button
               type="submit"
@@ -442,7 +442,7 @@ export default function MemoryPage() {
             {watchlist.map((item) => (
               <div
                 key={item.symbol}
-                className="flex items-center gap-2 rounded-full border border-cyan-400/35 bg-[#061329] px-3 py-1.5 text-xs"
+                className="flex items-center gap-2 rounded-full border border-cyan-400/35 bg-[var(--surface-raised)] px-3 py-1.5 text-xs"
               >
                 <span className="font-mono font-bold text-cyan-200">
                   {item.symbol}

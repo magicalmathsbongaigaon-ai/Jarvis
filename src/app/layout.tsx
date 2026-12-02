@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import Script from "next/script";
+import { THEME_BOOTSTRAP } from "@/lib/appearance";
 import { PwaRegistrar } from "@/components/PwaRegistrar";
 import "./globals.css";
 
@@ -48,9 +50,11 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#02050d] text-[#e6f4ff] hud-grid flex flex-col selection:bg-sky-500/30 selection:text-cyan-200">
+      <body className="min-h-full bg-[var(--background)] text-[var(--foreground)] hud-grid flex flex-col selection:bg-sky-500/30 selection:text-cyan-200">
+        <Script id="jarvis-theme" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
         <PwaRegistrar />
         {children}
       </body>

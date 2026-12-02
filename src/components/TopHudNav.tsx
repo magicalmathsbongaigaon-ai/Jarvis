@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { AppStatusResponse } from "@/lib/types";
+import { ThemePicker } from "@/components/ThemePicker";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -60,11 +61,11 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
   ];
 
   return (
-    <header className="sticky top-0 z-40 border-b border-sky-500/20 bg-[#02050d]/85 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-sky-500/20 bg-[var(--background)]/85 backdrop-blur-xl">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
         <Link href="/" className="flex items-center gap-2.5 group">
-          <div className="relative flex h-8 w-8 items-center justify-center rounded-full border border-cyan-400/50 bg-sky-500/15 shadow-[0_0_18px_rgba(0,180,255,0.45)]">
-            <div className="h-3 w-3 rounded-full bg-cyan-300 shadow-[0_0_12px_#00f0ff]" />
+          <div className="relative flex h-8 w-8 items-center justify-center rounded-full border border-cyan-400/50 bg-sky-500/15 shadow-[0_0_18px_var(--theme-glow)]">
+            <div className="h-3 w-3 rounded-full bg-cyan-300 shadow-[0_0_12px_var(--jarvis-secondary)]" />
           </div>
           <div>
             <div className="font-mono text-sm font-bold tracking-[0.24em] text-cyan-200 group-hover:text-white transition-colors">
@@ -86,7 +87,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
                 href={item.href}
                 className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all ${
                   active
-                    ? "border border-cyan-400/60 bg-sky-500/20 text-cyan-100 shadow-[0_0_16px_rgba(0,136,255,0.35)]"
+                    ? "border border-cyan-400/60 bg-sky-500/20 text-cyan-100 shadow-[0_0_16px_var(--theme-glow)]"
                     : "border border-transparent text-sky-300/75 hover:border-sky-500/30 hover:bg-sky-500/10 hover:text-cyan-100"
                 }`}
               >
@@ -98,6 +99,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
         </nav>
 
         <div className="flex items-center gap-2">
+          <ThemePicker />
           {!installed && (
             <button
               onClick={handleInstall}

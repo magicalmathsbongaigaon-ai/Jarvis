@@ -25,6 +25,7 @@ import { useVoiceEngine } from "@/hooks/useVoiceEngine";
 import { readChatResponse } from "@/lib/chat-stream";
 import { getLaunchTarget, openWebsite } from "@/lib/external-links";
 import { ExternalLaunchLinks } from "@/components/ExternalLaunchLinks";
+import { WAKE_STORAGE_KEY, wakeEnabledByDefault } from "@/lib/appearance";
 import {
   loadLocalChat,
   loadLocalMemories,
@@ -49,7 +50,8 @@ export default function JarvisHomePage() {
   const [inputText, setInputText] = useState("");
   const [isThinking, setIsThinking] = useState(false);
 
-  const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(true);
+  const [voicePrefsReady, setVoicePrefsReady] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [speechLang, setSpeechLang] = useState("en-IN");
   const [fastVoice, setFastVoice] = useState(true);
@@ -73,6 +75,8 @@ export default function JarvisHomePage() {
       setMemories(localMem);
       setMessages(localChat);
       try { setFastVoice(localStorage.getItem("jarvis-voice-mode-v2") !== "natural"); } catch { /* Use the free device voice by default. */ }
+      try { setWakeWordEnabled(wakeEnabledByDefault(localStorage.getItem(WAKE_STORAGE_KEY))); } catch { /* Keep wake listening enabled. */ }
+      setVoicePrefsReady(true);
     });
 
     fetch("/api/status")
@@ -101,6 +105,7 @@ export default function JarvisHomePage() {
   const {
     speechSupported,
     isListening,
+    isWakeReady,
     isSpeaking,
     interimTranscript,
     audioLevel,
@@ -113,7 +118,7 @@ export default function JarvisHomePage() {
     lang: speechLang,
     wakeWordEnabled,
     useBrowserVoice: fastVoice,
-    paused: meetingOpen || isThinking,
+    paused: !voicePrefsReady || meetingOpen || isThinking,
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
 
@@ -325,9 +330,9 @@ export default function JarvisHomePage() {
     if (isSpeaking) return "speaking";
     if (isThinking) return "thinking";
     if (isListening) return "listening";
-    if (wakeWordEnabled) return "armed";
+    if (wakeWordEnabled && isWakeReady) return "armed";
     return "idle";
-  }, [isListening, isSpeaking, isThinking, wakeWordEnabled]);
+  }, [isListening, isSpeaking, isThinking, isWakeReady, wakeWordEnabled]);
 
   const handleClearChat = () => {
     setMessages([]);
@@ -354,15 +359,20 @@ export default function JarvisHomePage() {
         )}
 
         {/* Quick Mode Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-500/20 bg-[#040c1b]/80 px-3 py-2.5 backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-500/20 bg-[var(--surface-panel)]/80 px-3 py-2.5 backdrop-blur-md">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => { prepareVoice(); setWakeWordEnabled((v) => !v); }}
+              onClick={() => {
+                prepareVoice();
+                const enabled = !wakeWordEnabled;
+                setWakeWordEnabled(enabled);
+                try { localStorage.setItem(WAKE_STORAGE_KEY, String(enabled)); } catch { /* Keep the choice for this session. */ }
+              }}
               disabled={!speechSupported}
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer disabled:opacity-40 ${
                 wakeWordEnabled
-                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-100 shadow-[0_0_16px_rgba(0,240,255,0.3)]"
+                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-100 shadow-[0_0_16px_var(--theme-glow)]"
                   : "border-sky-500/30 bg-sky-950/40 text-sky-300 hover:border-sky-400/50"
               }`}
             >
@@ -374,7 +384,7 @@ export default function JarvisHomePage() {
               value={speechLang}
               onChange={(e) => setSpeechLang(e.target.value)}
               aria-label="Speech Recognition Language"
-              className="rounded-full border border-sky-500/30 bg-[#020814] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
+              className="rounded-full border border-sky-500/30 bg-[var(--surface-base)] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
             >
               <option value="en-IN">English / Hinglish (IN)</option>
               <option value="en-US">English (US)</option>
@@ -392,7 +402,7 @@ export default function JarvisHomePage() {
                 setFastVoice(enabled);
                 try { localStorage.setItem("jarvis-voice-mode-v2", enabled ? "fast" : "natural"); } catch { /* Keep the choice for this session. */ }
               }}
-              className="rounded-full border border-sky-500/30 bg-[#020814] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
+              className="rounded-full border border-sky-500/30 bg-[var(--surface-base)] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
             >
               <option value="fast">Free voice (device)</option>
               <option value="natural">ElevenLabs voice (API credits)</option>
@@ -420,7 +430,7 @@ export default function JarvisHomePage() {
             <button
               type="button"
               onClick={handleOpenMorningBrief}
-              className="flex items-center gap-1.5 rounded-full border border-cyan-400/45 bg-gradient-to-r from-sky-600/30 to-cyan-500/30 px-3 py-1.5 text-xs font-semibold text-cyan-100 shadow-[0_0_16px_rgba(0,136,255,0.25)] hover:from-sky-600/45 hover:to-cyan-500/45 cursor-pointer"
+              className="flex items-center gap-1.5 rounded-full border border-cyan-400/45 bg-gradient-to-r from-sky-600/30 to-cyan-500/30 px-3 py-1.5 text-xs font-semibold text-cyan-100 shadow-[0_0_16px_var(--theme-glow)] hover:from-sky-600/45 hover:to-cyan-500/45 cursor-pointer"
             >
               <Sunrise className="h-3.5 w-3.5 text-cyan-300" />
               <span>Morning Brief</span>
@@ -437,7 +447,13 @@ export default function JarvisHomePage() {
           </div>
         </div>
 
-        {/* Center Screen: Animated Glowing Blue Core + Big Mic Button */}
+        {wakeWordEnabled && (
+          <p className="mt-3 text-center text-[11px] text-sky-300" role="status">
+            {isWakeReady ? 'Listening for "Hey Jarvis"' : isThinking || isSpeaking ? "Wake listening resumes after this reply." : '"Hey Jarvis" stays on while this screen is open. Tap the microphone once if permission is needed.'}
+          </p>
+        )}
+
+        {/* Center Screen: Animated Glowing Core + Big Mic Button */}
         <section className="my-2 flex flex-col items-center justify-center">
           <JarvisCore
             state={coreState}
@@ -468,8 +484,8 @@ export default function JarvisHomePage() {
               disabled={!speechSupported}
               className={`group relative flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full border-2 transition-all cursor-pointer disabled:opacity-40 ${
                 isListening
-                  ? "border-cyan-200 bg-gradient-to-br from-cyan-400 to-blue-600 text-white shadow-[0_0_40px_rgba(0,240,255,0.75)] scale-105"
-                  : "border-cyan-400/60 bg-gradient-to-br from-sky-600/80 to-blue-800/85 text-cyan-100 shadow-[0_0_28px_rgba(0,136,255,0.5)] hover:border-cyan-300 hover:shadow-[0_0_36px_rgba(0,220,255,0.7)] hover:scale-105"
+                  ? "border-cyan-200 bg-gradient-to-br from-cyan-400 to-blue-600 text-white shadow-[0_0_40px_var(--theme-glow)] scale-105"
+                  : "border-cyan-400/60 bg-gradient-to-br from-sky-600/80 to-blue-800/85 text-cyan-100 shadow-[0_0_28px_var(--theme-glow)] hover:border-cyan-300 hover:shadow-[0_0_36px_var(--theme-glow)] hover:scale-105"
               }`}
               aria-label={isListening ? "Stop Listening" : "Tap to Speak"}
             >
@@ -498,7 +514,7 @@ export default function JarvisHomePage() {
               e.preventDefault();
               void sendMessage(inputText);
             }}
-            className="mt-4 flex w-full max-w-2xl items-center gap-2 rounded-full border border-sky-500/30 bg-[#040d1f]/90 px-4 py-2 shadow-[0_0_25px_rgba(0,136,255,0.12)] focus-within:border-cyan-400/70"
+            className="mt-4 flex w-full max-w-2xl items-center gap-2 rounded-full border border-sky-500/30 bg-[var(--surface-panel)]/90 px-4 py-2 shadow-[0_0_25px_var(--theme-glow)] focus-within:border-cyan-400/70"
           >
             <input
               type="text"
@@ -519,7 +535,7 @@ export default function JarvisHomePage() {
         </section>
 
         {/* Chat History Below */}
-        <section className="mt-4 flex flex-1 flex-col rounded-2xl border border-sky-500/20 bg-[#030916]/80 backdrop-blur-md">
+        <section className="mt-4 flex flex-1 flex-col rounded-2xl border border-sky-500/20 bg-[var(--surface-base)]/80 backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-sky-500/15 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
@@ -575,7 +591,7 @@ export default function JarvisHomePage() {
                     className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                       msg.role === "user"
                         ? "border border-cyan-400/35 bg-sky-500/20 text-cyan-50"
-                        : "border border-sky-500/25 bg-[#061329]/95 text-sky-100"
+                        : "border border-sky-500/25 bg-[var(--surface-raised)]/95 text-sky-100"
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between gap-3">
@@ -609,7 +625,7 @@ export default function JarvisHomePage() {
                     )}
 
                     {msg.actionResult && (
-                      <div className="mt-2.5 rounded-xl border border-cyan-400/35 bg-[#030b1a] p-2.5 text-xs">
+                      <div className="mt-2.5 rounded-xl border border-cyan-400/35 bg-[var(--surface-base)] p-2.5 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="flex items-center gap-1.5 font-medium text-cyan-200">
                             <CalendarCheck className="h-3.5 w-3.5" />
