@@ -9,6 +9,7 @@ import {
   Download,
   LayoutGrid,
   ShieldCheck,
+  ListTodo,
 } from "lucide-react";
 import type { AppStatusResponse } from "@/lib/types";
 import { ThemePicker } from "@/components/ThemePicker";
@@ -58,6 +59,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
     { href: "/", label: "Core", icon: Cpu },
     { href: "/workspace", label: "Workspace", icon: LayoutGrid },
     { href: "/memory", label: "Memory", icon: Brain },
+    { href: "/tasks", label: "Tasks", icon: ListTodo },
   ];
 
   return (
@@ -77,7 +79,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
           </div>
         </Link>
 
-        <nav className="order-3 flex w-full items-center justify-center gap-1 sm:order-none sm:w-auto sm:gap-2">
+        <nav className="order-3 flex w-full flex-wrap items-center justify-center gap-1 sm:order-none sm:w-auto sm:gap-2">
           {navItems.map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;

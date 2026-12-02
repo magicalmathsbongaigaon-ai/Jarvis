@@ -56,6 +56,7 @@ export function MeetingModeModal({
 
   const recRef = useRef<SpeechRecLike | null>(null);
   const shouldKeepListeningRef = useRef(false);
+  useEffect(() => () => { shouldKeepListeningRef.current = false; const rec = recRef.current; if (rec) { rec.onresult = null; rec.onend = null; rec.onerror = null; try { rec.abort(); } catch {} } recRef.current = null; }, []);
 
   const stopListening = useCallback(() => {
     shouldKeepListeningRef.current = false;

@@ -14,6 +14,9 @@ function route(upstream) {
   vm.runInNewContext(compiled, {
     module: hookModule, exports: hookModule.exports, Response, encodeURIComponent,
     require(name) {
+      if (name === "@/lib/access") return { requireOwner: async () => ({ email: "owner@test" }), AccessError: class extends Error {} };
+      if (name === "@/lib/actions") return { proposeAction: () => "test-proposal" };
+      if (name === "@/lib/gmail") return {};
       if (name === "next/server") return { NextResponse: { json: Response.json } };
       if (name === "@/lib/env") return { getServerEnv: () => ({ elevenLabsApiKey: "test-key", elevenLabsVoiceId: "provided-voice" }) };
       throw new Error("Unexpected import " + name);

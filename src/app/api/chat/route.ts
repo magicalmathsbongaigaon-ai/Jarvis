@@ -1,9 +1,11 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { runJarvisChat } from "@/lib/gemini";
+import { proposeAction } from "@/lib/actions";
+import { fetchInbox } from "@/lib/gmail";
 import { resolveQuickCommand } from "@/lib/quick-commands";
 import { providerFailure } from "@/lib/provider-errors";
 import {
-  createGoogleCalendarEvent,
   fetchTodayCalendarEvents,
   fetchYouTubeDashboard,
 } from "@/lib/google-apis";
@@ -44,13 +46,14 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
     const clientNowIso = body.clientNowIso || new Date().toISOString();
 
     const lower = message.toLowerCase();
+    const needsMail = /\b(email|gmail|inbox|mail)\b/i.test(message);
     const needsCalendar = /\b(calendar|meeting|schedule|aaj|kal|today|tomorrow|appointment|remind|event)\b|\u092e\u0940\u091f\u093f\u0902\u0917|\u0915\u0948\u0932\u0947\u0902\u0921\u0930|\u0906\u091c|\u0915\u0932|\u092f\u093e\u0926/.test(lower);
     const needsYouTube = /\b(youtube|channel|video|subscriber|comment)\b|\u092f\u0942\u091f\u094d\u092f\u0942\u092c|\u091a\u0948\u0928\u0932/.test(lower);
     // Refresh OAuth only for requests that actually use Google, in parallel
     // with loading memories. Ordinary conversation needs neither wait.
     const [serverMemories, googleAuth] = await Promise.all([
       getAllMemories().catch(() => clientMemories),
-      needsCalendar || needsYouTube ? getValidGoogleAccessToken() : Promise.resolve(null),
+      needsCalendar || needsYouTube || needsMail ? getValidGoogleAccessToken() : Promise.resolve(null),
     ]);
     const combinedMemories = mergeMemories(
       serverMemories,
@@ -62,6 +65,11 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
     // Lightly enrich with live Google data if user is connected & mentions schedule or YouTube
     let calendarEvents = undefined;
     let youtubeChannel = undefined;
+    let gmailMessages = undefined;
+    if (needsMail) {
+      if (!googleAuth || !hasScope(googleAuth.session, "https://www.googleapis.com/auth/gmail.readonly")) return { reply: "Connect Gmail read-only access in Workspace first, Boss. I cannot read your inbox until you grant that permission.", savedMemories: [], extractedMemories: [], actionResult: { type: "calendar_needs_auth", message: "Connect Gmail read-only", authUrl: "/api/auth/google?mode=gmail" } };
+      gmailMessages = await fetchInbox(googleAuth.accessToken);
+    }
 
     if (googleAuth) {
       if (
@@ -114,6 +122,7 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
       }
     }
 
+    await requireOwner(true);
     const result = await runJarvisChat({
       message,
       history: Array.isArray(body.history) ? body.history : [],
@@ -122,10 +131,13 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
       timezone,
       calendarEvents,
       youtubeChannel,
-      onReply,
-      research: body.research === true || /\b(latest|news|weather|current price|stock price|exchange rate|search the web|look up|live score)\b/i.test(message),
+      gmailMessages,
+      onReply: needsCalendar ? undefined : onReply,
+      research: !needsMail && (body.research === true || /\b(latest|news|weather|current price|stock price|exchange rate|search the web|look up|live score)\b/i.test(message)),
     });
 
+    if (result.reminderAction) result.reply = "Here is your reminder preview, Boss. Check the time and approve it below.";
+    else if (result.calendarAction?.shouldCreate) result.reply = "Here is your Calendar preview, Boss. Review the title and time below, then approve it to create the event.";
     onReply?.(result.reply);
 
     // Save newly extracted memories automatically
@@ -139,7 +151,11 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
 
     // Handle Calendar event creation intent if requested
     let actionResult: ChatActionResult | null = null;
-    if (result.calendarAction?.shouldCreate) {
+    if (result.reminderAction) {
+      const { title, dueIso } = result.reminderAction;
+      if (!title.trim() || title.length > 300 || Date.parse(dueIso) <= Date.now()) throw new Error("Please choose a future reminder time.");
+      actionResult = { type: "reminder_proposal", message: `${title} · ${dueIso}`, approvalToken: proposeAction({ kind: "reminder", args: { title, due: dueIso } }) };
+    } else if (result.calendarAction?.shouldCreate) {
       // The model may recognize a scheduling request without an intent keyword.
       const calendarAuth = googleAuth || await getValidGoogleAccessToken();
       const evt = {
@@ -173,17 +189,11 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
         };
       } else {
         try {
-          const created = await createGoogleCalendarEvent(
-            calendarAuth.accessToken,
-            evt
-          );
           actionResult = {
-            type: "calendar_created",
-            message: `Event "${created.summary}" locked into your Google Calendar, Boss.`,
-            event: {
-              ...evt,
-              htmlLink: created.htmlLink,
-            },
+            type: "calendar_proposal",
+            message: `Review “${evt.title}” before creating it.`,
+            event: evt,
+            approvalToken: proposeAction({ kind: "calendar", args: evt }),
           };
         } catch (calErr) {
           actionResult = {
@@ -233,6 +243,8 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
 }
 
 export async function POST(req: NextRequest) {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     let body: ChatBody;
     try { body = await req.json() as ChatBody; } catch {

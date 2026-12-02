@@ -1,0 +1,8 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireOwner, AccessError } from "@/lib/access";
+import { getValidGoogleAccessToken, hasScope } from "@/lib/google-auth";
+import { fetchInbox, fetchMailThread } from "@/lib/gmail";
+import { summarizeMail } from "@/lib/gemini";
+async function token(costly: boolean) { await requireOwner(costly); const auth = await getValidGoogleAccessToken(); if (!auth || !hasScope(auth.session, "https://www.googleapis.com/auth/gmail.readonly")) throw new AccessError("Connect Gmail with read-only permission in Workspace.", 401); return auth.accessToken; }
+export async function GET(req: NextRequest) { try { const accessToken = await token(false); return NextResponse.json({ messages: await fetchInbox(accessToken, req.nextUrl.searchParams.get("q") || "in:inbox") }, { headers: { "Cache-Control": "no-store" } }); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Gmail unavailable." }, { status: err instanceof AccessError ? err.status : 502 }); } }
+export async function POST(req: NextRequest) { try { const accessToken = await token(true); const body = await req.json(); if (typeof body.threadId !== "string") throw new Error("Choose an email thread."); const messages = await fetchMailThread(accessToken, body.threadId); return NextResponse.json({ summary: await summarizeMail(messages) }, { headers: { "Cache-Control": "no-store" } }); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Could not summarize email." }, { status: err instanceof AccessError ? err.status : 400 }); } }

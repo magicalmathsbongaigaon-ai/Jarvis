@@ -32,7 +32,7 @@ function mockedGemini(failures, status = 503, responseOverride) {
       throw new Error("Unexpected import " + name);
     },
   });
-  return { run: (onReply, extra = {}) => hookModule.exports.runJarvisChat({ message: "Hello", history: [], memories: [], clientNowIso: "2026-12-02T12:00:00Z", timezone: "Asia/Kolkata", onReply, ...extra }), get calls() { return calls; } };
+  return { insights: (params) => hookModule.exports.generateYouTubeInsights(params), run: (onReply, extra = {}) => hookModule.exports.runJarvisChat({ message: "Hello", history: [], memories: [], clientNowIso: "2026-12-02T12:00:00Z", timezone: "Asia/Kolkata", onReply, ...extra }), get calls() { return calls; } };
 }
 
 test("research returns an in-chat answer, deduplicated safe sources and search suggestions without actions", async () => {
@@ -59,6 +59,13 @@ test("real SDK recovers after two transient 503 responses", async () => {
   const app = mockedGemini(2);
   assert.equal((await app.run()).reply, "Ready, Boss.");
   assert.equal(app.calls, 3);
+});
+
+test("YouTube reply drafts retain only real comment IDs and restore the real author and text", async () => {
+  const drafts = [{ commentId: "invented-id", draftReply: "Wrong" }, { commentId: "real-id", videoTitle: "Invented", originalAuthor: "Fake", originalComment: "Fake", draftReply: " Thanks! " }, { commentId: "real-id", draftReply: "Duplicate" }];
+  const app = mockedGemini(0, 503, { candidates: [{ content: { parts: [{ text: JSON.stringify({ videoIdeas: [], commentDrafts: drafts }) }] } }] });
+  const result = await app.insights({ channel: { title: "Test" }, videos: [], memories: [], comments: [{ id: "real-id", authorName: "Actual author", text: "Actual comment", videoTitle: "Actual video" }] });
+  assert.equal(result.commentDrafts.length, 1); assert.equal(result.commentDrafts[0].commentId, "real-id"); assert.equal(result.commentDrafts[0].originalAuthor, "Actual author"); assert.equal(result.commentDrafts[0].originalComment, "Actual comment");
 });
 
 test("real SDK stops after three failed attempts and does not retry forbidden requests", async () => {

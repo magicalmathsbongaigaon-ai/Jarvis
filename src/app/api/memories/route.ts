@@ -1,13 +1,16 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import {
   addMemory,
-  deleteMemory,
   getAllMemories,
   updateMemory,
 } from "@/lib/memory-store";
+import { proposeAction } from "@/lib/actions";
 import type { MemoryCategory } from "@/lib/types";
 
 export async function GET() {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   const memories = await getAllMemories();
   return NextResponse.json(
     { memories },
@@ -16,13 +19,15 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const body = (await req.json()) as {
       content?: string;
       category?: MemoryCategory;
       source?: "auto" | "manual" | "meeting";
     };
-    const content = body.content?.trim();
+    const content = typeof body?.content === "string" ? body.content.trim() : "";
     if (!content) {
       return NextResponse.json(
         { error: "Memory content is required." },
@@ -46,6 +51,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const body = (await req.json()) as {
       id?: string;
@@ -75,6 +82,8 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const id = req.nextUrl.searchParams.get("id");
     if (!id) {
@@ -83,11 +92,11 @@ export async function DELETE(req: NextRequest) {
         { status: 400 }
       );
     }
-    const deleted = await deleteMemory(id);
-    if (!deleted) {
+    const memory = (await getAllMemories()).find((item) => item.id === id);
+    if (!memory) {
       return NextResponse.json({ error: "Memory not found." }, { status: 404 });
     }
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ approvalToken: proposeAction({ kind: "memory-delete", args: { id, content: memory.content } }) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to delete memory" },

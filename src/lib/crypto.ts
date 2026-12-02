@@ -12,7 +12,7 @@ function getEncryptionKey(): Buffer {
           googleClientSecret ||
           geminiApiKey ||
           "jarvis-local-dev-secret-change-in-prod")
-      : googleClientSecret || geminiApiKey);
+      : "");
 
   if (!rawSecret) {
     throw new Error(

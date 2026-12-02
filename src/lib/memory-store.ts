@@ -1,255 +1,48 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import crypto from "node:crypto";
-import { getServerEnv } from "./env";
+import { atomicDocument, cloudStorageConfigured, readDocument, redisCommand } from "./durable-store";
 import { readGoogleSession } from "./google-auth";
+import { configuredOwner } from "./identity";
 import type { MemoryCategory, MemoryItem, WatchlistItem } from "./types";
-
-interface JarvisDataStore {
-  memories: MemoryItem[];
-  watchlist: WatchlistItem[];
-}
-
-const DEFAULT_WATCHLIST: WatchlistItem[] = [
-  { symbol: "RELIANCE.NS", name: "Reliance Industries" },
-  { symbol: "TCS.NS", name: "Tata Consultancy Services" },
-  { symbol: "HDFCBANK.NS", name: "HDFC Bank" },
-  { symbol: "NVDA", name: "NVIDIA" },
-  { symbol: "AAPL", name: "Apple" },
-];
-
-const LOCAL_DATA_PATH = path.join(process.cwd(), ".jarvis-data.json");
-async function redisKey(): Promise<string | null> {
-  const session = await readGoogleSession();
-  if (!session?.email) return null;
-  return `jarvis:personal_store:v2:${crypto.createHash("sha256").update(session.email.toLowerCase()).digest("hex")}`;
-}
-
-function isVercelReadOnlyEnv(): boolean {
-  return Boolean(process.env.VERCEL);
-}
-
-export function hasServerMemoryPersistence(): boolean {
-  const { redisUrl, redisToken } = getServerEnv();
-  return Boolean((redisUrl && redisToken) || !isVercelReadOnlyEnv());
-}
-
-async function readFromRedis(): Promise<JarvisDataStore | null> {
-  const { redisUrl, redisToken } = getServerEnv();
-  if (!redisUrl || !redisToken) return null;
-  const key = await redisKey();
-  if (!key) return null;
-
-  const res = await fetch(`${redisUrl}/get/${encodeURIComponent(key)}`, {
-    headers: { Authorization: `Bearer ${redisToken}` },
-    cache: "no-store",
-  });
-  if (!res.ok) return null;
-  const data = (await res.json()) as { result?: string | null };
-  if (!data.result) return null;
-  try {
-    return JSON.parse(data.result) as JarvisDataStore;
-  } catch {
-    return null;
+const DEFAULT_WATCHLIST = [{ symbol: "RELIANCE.NS", name: "Reliance Industries" }, { symbol: "TCS.NS", name: "Tata Consultancy Services" }, { symbol: "HDFCBANK.NS", name: "HDFC Bank" }, { symbol: "NVDA", name: "NVIDIA" }, { symbol: "AAPL", name: "Apple" }];
+interface Store { memories: MemoryItem[]; watchlist: WatchlistItem[]; deleted: Record<string, string>; migrated: boolean }
+const initial = (): Store => ({ memories: [], watchlist: DEFAULT_WATCHLIST, deleted: {}, migrated: false });
+const categories = new Set(["profile", "goal", "preference", "person", "task", "meeting", "fact"]);
+export function validMemory(value: unknown): value is MemoryItem { const m = value as MemoryItem; return Boolean(m && typeof m.id === "string" && m.id.length <= 128 && typeof m.content === "string" && m.content.trim() && m.content.length <= 6000 && typeof m.updatedAt === "string" && Number.isFinite(Date.parse(m.updatedAt)) && categories.has(m.category)); }
+async function owner() { const session = await readGoogleSession(); if (session?.email) return session.email.toLowerCase(); if (!process.env.VERCEL) return configuredOwner(); throw new Error("Connect Google before using cloud memory."); }
+export function hasServerMemoryPersistence() { return cloudStorageConfigured() || !process.env.VERCEL; }
+async function load(email: string) {
+  let state = await readDocument("memory", initial, email);
+  if (!state.migrated && hasServerMemoryPersistence()) {
+    let legacy: Partial<Store> | null = null;
+    if (cloudStorageConfigured()) {
+      const oldKey = `jarvis:personal_store:v2:${crypto.createHash("sha256").update(email).digest("hex")}`;
+      let value: unknown = await redisCommand<string | null>(["GET", oldKey]);
+      for (let i = 0; i < 2 && typeof value === "string"; i++) { try { value = JSON.parse(value); } catch { value = null; } }
+      if (value && typeof value === "object") legacy = value as Partial<Store>;
+    } else { try { legacy = JSON.parse(await fs.readFile(path.join(process.cwd(), ".jarvis-data.json"), "utf8")); } catch {} }
+    state = await atomicDocument("memory", initial, (current) => { if (!current.migrated) { current.memories = mergeMemories(current.memories, (legacy?.memories || []).filter(validMemory)); if (Array.isArray(legacy?.watchlist)) current.watchlist = legacy.watchlist; current.migrated = true; } return current; }, email);
   }
+  return state;
 }
-
-async function writeToRedis(store: JarvisDataStore): Promise<boolean> {
-  const { redisUrl, redisToken } = getServerEnv();
-  if (!redisUrl || !redisToken) return false;
-  const key = await redisKey();
-  if (!key) return false;
-
-  const res = await fetch(`${redisUrl}/set/${encodeURIComponent(key)}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${redisToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(JSON.stringify(store)),
-  });
-  return res.ok;
+export async function getAllMemories() { const state = await load(await owner()); return state.memories.filter((m) => !state.deleted[m.id]); }
+export async function getDeletedMemoryIds() { return Object.keys((await load(await owner())).deleted); }
+export async function syncMemories(items: MemoryItem[], deletedIds: string[] = []) {
+  const email = await owner(); await load(email);
+  return atomicDocument("memory", initial, (state) => { for (const id of deletedIds.slice(0, 1000)) if (typeof id === "string" && id.length <= 128) state.deleted[id] = new Date().toISOString(); state.memories = mergeMemories(state.memories, items.filter(validMemory)).filter((m) => !state.deleted[m.id]); return { memories: state.memories, deletedIds: Object.keys(state.deleted) }; }, email);
 }
-
-async function readStore(): Promise<JarvisDataStore> {
-  const { redisUrl, redisToken } = getServerEnv();
-  if (redisUrl && redisToken) {
-    const fromRedis = await readFromRedis();
-    if (fromRedis) {
-      return {
-        memories: Array.isArray(fromRedis.memories) ? fromRedis.memories : [],
-        watchlist:
-          Array.isArray(fromRedis.watchlist) && fromRedis.watchlist.length
-            ? fromRedis.watchlist
-            : DEFAULT_WATCHLIST,
-      };
-    }
-    return { memories: [], watchlist: DEFAULT_WATCHLIST };
-  }
-
-  if (isVercelReadOnlyEnv()) {
-    return { memories: [], watchlist: DEFAULT_WATCHLIST };
-  }
-
-  try {
-    const raw = await fs.readFile(LOCAL_DATA_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<JarvisDataStore>;
-    return {
-      memories: Array.isArray(parsed.memories) ? parsed.memories : [],
-      watchlist:
-        Array.isArray(parsed.watchlist) && parsed.watchlist.length
-          ? parsed.watchlist
-          : DEFAULT_WATCHLIST,
-    };
-  } catch {
-    return { memories: [], watchlist: DEFAULT_WATCHLIST };
-  }
+export async function addMemoriesBatch(items: Array<{ content: string; category: MemoryCategory; source: "auto" | "manual" | "meeting" }>) {
+  if (!items.length) return []; const email = await owner(); await load(email);
+  return atomicDocument("memory", initial, (state) => { const added: MemoryItem[] = []; for (const raw of items.slice(0, 50)) { if (!raw || typeof raw.content !== "string" || !raw.content.trim() || raw.content.length > 6000 || !categories.has(raw.category)) continue; if (state.memories.some((m) => m.content.toLowerCase() === raw.content.trim().toLowerCase())) continue; const now = new Date().toISOString(); const memory = { ...raw, content: raw.content.trim(), id: crypto.randomUUID(), createdAt: now, updatedAt: now }; state.memories.unshift(memory); added.push(memory); } return added; }, email);
 }
-
-async function writeStore(store: JarvisDataStore): Promise<void> {
-  const { redisUrl, redisToken } = getServerEnv();
-  if (redisUrl && redisToken) {
-    await writeToRedis(store);
-    return;
-  }
-  if (isVercelReadOnlyEnv()) {
-    return;
-  }
-  await fs.writeFile(LOCAL_DATA_PATH, JSON.stringify(store, null, 2), "utf8");
+export async function addMemory(item: { content: string; category: MemoryCategory; source: "auto" | "manual" | "meeting" }) { const added = await addMemoriesBatch([item]); const memory = added[0] || (await getAllMemories()).find((m) => m.content.toLowerCase() === item.content.trim().toLowerCase()); if (!memory) throw new Error("Invalid memory content or category."); return memory; }
+export async function updateMemory(id: string, updates: { content?: string; category?: MemoryCategory }) {
+  const email = await owner(); await load(email);
+  return atomicDocument("memory", initial, (state) => { const memory = state.memories.find((m) => m.id === id && !state.deleted[id]); if (!memory) return null; if (updates.content !== undefined) { if (typeof updates.content !== "string" || !updates.content.trim() || updates.content.length > 6000) throw new Error("Invalid memory content."); memory.content = updates.content.trim(); } if (updates.category !== undefined) { if (!categories.has(updates.category)) throw new Error("Invalid memory category."); memory.category = updates.category; } memory.updatedAt = new Date().toISOString(); return memory; }, email);
 }
-
-export async function getAllMemories(): Promise<MemoryItem[]> {
-  const store = await readStore();
-  return store.memories;
-}
-
-export async function addMemory(params: {
-  content: string;
-  category: MemoryCategory;
-  source: "auto" | "manual" | "meeting";
-}): Promise<MemoryItem> {
-  const store = await readStore();
-  const normalized = params.content.trim();
-  const existing = store.memories.find(
-    (m) => m.content.toLowerCase() === normalized.toLowerCase()
-  );
-  if (existing) {
-    return existing;
-  }
-
-  const now = new Date().toISOString();
-  const item: MemoryItem = {
-    id: crypto.randomUUID(),
-    content: normalized,
-    category: params.category,
-    source: params.source,
-    createdAt: now,
-    updatedAt: now,
-  };
-  store.memories.unshift(item);
-  await writeStore(store);
-  return item;
-}
-
-export async function addMemoriesBatch(
-  items: Array<{
-    content: string;
-    category: MemoryCategory;
-    source: "auto" | "manual" | "meeting";
-  }>
-): Promise<MemoryItem[]> {
-  if (!items.length) return [];
-  const store = await readStore();
-  const added: MemoryItem[] = [];
-  const now = new Date().toISOString();
-
-  for (const raw of items) {
-    const normalized = raw.content.trim();
-    if (!normalized) continue;
-    const duplicate = store.memories.find(
-      (m) => m.content.toLowerCase() === normalized.toLowerCase()
-    );
-    if (duplicate) continue;
-
-    const item: MemoryItem = {
-      id: crypto.randomUUID(),
-      content: normalized,
-      category: raw.category,
-      source: raw.source,
-      createdAt: now,
-      updatedAt: now,
-    };
-    store.memories.unshift(item);
-    added.push(item);
-  }
-
-  if (added.length) {
-    await writeStore(store);
-  }
-  return added;
-}
-
-export async function updateMemory(
-  id: string,
-  updates: { content?: string; category?: MemoryCategory }
-): Promise<MemoryItem | null> {
-  const store = await readStore();
-  const idx = store.memories.findIndex((m) => m.id === id);
-  if (idx === -1) return null;
-
-  store.memories[idx] = {
-    ...store.memories[idx],
-    ...(updates.content !== undefined
-      ? { content: updates.content.trim() }
-      : {}),
-    ...(updates.category !== undefined ? { category: updates.category } : {}),
-    updatedAt: new Date().toISOString(),
-  };
-  await writeStore(store);
-  return store.memories[idx];
-}
-
-export async function deleteMemory(id: string): Promise<boolean> {
-  const store = await readStore();
-  const next = store.memories.filter((m) => m.id !== id);
-  if (next.length === store.memories.length) return false;
-  store.memories = next;
-  await writeStore(store);
-  return true;
-}
-
-export async function getWatchlist(): Promise<WatchlistItem[]> {
-  const store = await readStore();
-  return store.watchlist;
-}
-
-export async function saveWatchlist(
-  watchlist: WatchlistItem[]
-): Promise<WatchlistItem[]> {
-  const store = await readStore();
-  store.watchlist = watchlist
-    .map((w) => ({
-      symbol: w.symbol.trim().toUpperCase(),
-      name: w.name.trim() || w.symbol.trim().toUpperCase(),
-    }))
-    .filter((w) => Boolean(w.symbol));
-  await writeStore(store);
-  return store.watchlist;
-}
-
-export function mergeMemories(
-  serverMemories: MemoryItem[],
-  clientMemories: MemoryItem[] = []
-): MemoryItem[] {
-  const map = new Map<string, MemoryItem>();
-  for (const m of [...serverMemories, ...clientMemories]) {
-    const key = m.content.trim().toLowerCase();
-    const existing = map.get(key);
-    if (!existing || m.updatedAt > existing.updatedAt) {
-      map.set(key, m);
-    }
-  }
-  return Array.from(map.values()).sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt)
-  );
-}
+export async function deleteMemory(id: string) { const email = await owner(); await load(email); return atomicDocument("memory", initial, (state) => { state.deleted[id] = new Date().toISOString(); state.memories = state.memories.filter((m) => m.id !== id); return true; }, email); }
+export async function getWatchlist() { return (await load(await owner())).watchlist; }
+export async function backgroundMemory() { return load(configuredOwner()); }
+export async function saveWatchlist(items: WatchlistItem[]) { const email = await owner(); await load(email); const clean = items.slice(0, 30).filter((w) => w && typeof w.symbol === "string" && typeof w.name === "string").map((w) => ({ symbol: w.symbol.trim().toUpperCase().slice(0, 32), name: w.name.trim().slice(0, 120) })).filter((w) => w.symbol); return atomicDocument("memory", initial, (state) => { state.watchlist = clean; return clean; }, email); }
+export function mergeMemories(a: MemoryItem[], b: MemoryItem[] = []) { const byId = new Map<string, MemoryItem>(); for (const m of [...a, ...b].filter(validMemory)) { const previous = byId.get(m.id); if (!previous || m.updatedAt > previous.updatedAt) byId.set(m.id, m); } const byContent = new Map<string, MemoryItem>(); for (const m of [...byId.values()].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))) if (!byContent.has(m.content.trim().toLowerCase())) byContent.set(m.content.trim().toLowerCase(), m); return [...byContent.values()]; }

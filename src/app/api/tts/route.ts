@@ -1,3 +1,4 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerEnv } from "@/lib/env";
 
@@ -32,6 +33,8 @@ async function callElevenLabsStream(
 }
 
 export async function POST(req: NextRequest) {
+  try { await requireOwner(true); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const { elevenLabsApiKey, elevenLabsVoiceId } = getServerEnv();
     if (!elevenLabsApiKey || !elevenLabsVoiceId) {
@@ -46,7 +49,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as { text?: string };
-    const text = body.text?.trim();
+    const text = typeof body?.text === "string" ? body.text.trim() : "";
     if (!text) {
       return NextResponse.json({ error: "Text is required" }, { status: 400 });
     }

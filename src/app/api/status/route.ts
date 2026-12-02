@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerEnv } from "@/lib/env";
+import { configuredOwner } from "@/lib/identity";
 import { hasScope, readGoogleSession } from "@/lib/google-auth";
 import { hasServerMemoryPersistence } from "@/lib/memory-store";
 import type { AppStatusResponse } from "@/lib/types";
@@ -9,6 +10,8 @@ export async function GET() {
   const session = await readGoogleSession();
 
   const payload: AppStatusResponse = {
+    ownerAllowed: Boolean(session?.email && session.email.toLowerCase() === configuredOwner()),
+    hasGmailRead: hasScope(session, "https://www.googleapis.com/auth/gmail.readonly"),
     hasGeminiKey: Boolean(env.geminiApiKey),
     hasElevenLabs: Boolean(env.elevenLabsApiKey && env.elevenLabsVoiceId),
     hasGoogleOAuthConfig: Boolean(env.googleClientId && env.googleClientSecret),

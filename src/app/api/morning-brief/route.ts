@@ -1,3 +1,4 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { generateGroundedMorningBrief } from "@/lib/gemini";
 import {
@@ -19,6 +20,8 @@ import type {
 } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
+  try { await requireOwner(true); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const body = (await req.json().catch(() => ({}))) as {
       memories?: MemoryItem[];

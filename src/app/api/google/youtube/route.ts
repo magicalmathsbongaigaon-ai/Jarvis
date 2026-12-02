@@ -1,8 +1,11 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextResponse } from "next/server";
 import { fetchYouTubeDashboard } from "@/lib/google-apis";
 import { getValidGoogleAccessToken, hasScope } from "@/lib/google-auth";
 
 export async function GET() {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const auth = await getValidGoogleAccessToken();
     if (!auth) {

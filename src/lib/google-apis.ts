@@ -1,3 +1,4 @@
+import { calendarDayWindow } from "./calendar-time";
 import type {
   CalendarEventItem,
   YouTubeChannelStats,
@@ -9,16 +10,13 @@ export async function fetchTodayCalendarEvents(
   accessToken: string,
   timeZone = "Asia/Kolkata"
 ): Promise<CalendarEventItem[]> {
-  const now = new Date();
-  const startOfDay = new Date(now);
-  startOfDay.setHours(0, 0, 0, 0);
-  const endOfWindow = new Date(startOfDay.getTime() + 36 * 60 * 60 * 1000);
+  const window = calendarDayWindow(timeZone);
 
   const url = new URL(
     "https://www.googleapis.com/calendar/v3/calendars/primary/events"
   );
-  url.searchParams.set("timeMin", startOfDay.toISOString());
-  url.searchParams.set("timeMax", endOfWindow.toISOString());
+  url.searchParams.set("timeMin", window.start);
+  url.searchParams.set("timeMax", window.end);
   url.searchParams.set("singleEvents", "true");
   url.searchParams.set("orderBy", "startTime");
   url.searchParams.set("maxResults", "15");
@@ -283,11 +281,22 @@ export async function fetchYouTubeDashboard(accessToken: string): Promise<{
   return { channel, videos, comments };
 }
 
+export async function verifyYouTubeComment(accessToken: string, id: string) {
+  if (!/^[a-zA-Z0-9_.-]{5,200}$/.test(id)) throw new Error("Invalid comment ID. Refresh comments and prepare a fresh draft.");
+  const url = new URL("https://www.googleapis.com/youtube/v3/comments"); url.searchParams.set("part", "snippet"); url.searchParams.set("id", id);
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store", signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error("Could not verify this YouTube comment. Reconnect Google or refresh comments.");
+  const data = await response.json() as { items?: Array<{ id: string; snippet?: { parentId?: string; textOriginal?: string; authorDisplayName?: string } }> };
+  const comment = data.items?.find((item) => item.id === id && !item.snippet?.parentId);
+  if (!comment) throw new Error("This parent comment no longer exists or is unavailable. Refresh comments and regenerate the reply.");
+  return comment;
+}
 export async function postYouTubeCommentReply(
   accessToken: string,
   parentId: string,
   textOriginal: string
 ) {
+  await verifyYouTubeComment(accessToken, parentId);
   const res = await fetch(
     "https://www.googleapis.com/youtube/v3/comments?part=snippet",
     {
@@ -307,7 +316,7 @@ export async function postYouTubeCommentReply(
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`YouTube reply error (${res.status}): ${text}`);
+    throw new Error(res.status === 404 || text.includes("parentCommentNotFound") ? "The parent comment was removed or became unavailable. Refresh comments and regenerate the reply." : "YouTube did not confirm this reply. Check its permissions and the comment before trying again.");
   }
 
   return res.json();

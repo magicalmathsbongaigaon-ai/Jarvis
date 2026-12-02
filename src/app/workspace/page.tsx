@@ -15,6 +15,8 @@ import {
   PlaySquare,
 } from "lucide-react";
 import { TopHudNav } from "@/components/TopHudNav";
+import { ActionApproval } from "@/components/ActionApproval";
+import { GmailPanel } from "@/components/GmailPanel";
 import { loadLocalMemories } from "@/lib/client-storage";
 import type {
   AppStatusResponse,
@@ -42,6 +44,7 @@ export default function WorkspacePage() {
   const [quickEventPrompt, setQuickEventPrompt] = useState("");
   const [creatingEvent, setCreatingEvent] = useState(false);
   const [eventMessage, setEventMessage] = useState<string | null>(null);
+  const [eventApproval, setEventApproval] = useState<string | null>(null);
 
   // YouTube state
   const [channel, setChannel] = useState<YouTubeChannelStats | null>(null);
@@ -130,6 +133,7 @@ export default function WorkspacePage() {
     if (!quickEventPrompt.trim()) return;
     setCreatingEvent(true);
     setEventMessage(null);
+    setEventApproval(null);
     try {
       const tz =
         Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
@@ -143,6 +147,8 @@ export default function WorkspacePage() {
         }),
       });
       const data = (await res.json()) as {
+        approvalToken?: string;
+        proposal?: { title: string; startIso: string; endIso: string };
         created?: { summary: string };
         error?: string;
         needsWriteScope?: boolean;
@@ -158,9 +164,8 @@ export default function WorkspacePage() {
         }
         return;
       }
-      setEventMessage(
-        `Created "${data.created?.summary || "Event"}" on Google Calendar!`
-      );
+      setEventMessage(`Review “${data.proposal?.title}”: ${data.proposal?.startIso} → ${data.proposal?.endIso}`);
+      setEventApproval(data.approvalToken || null);
       setQuickEventPrompt("");
       void loadWorkspaceData();
     } finally {
@@ -209,6 +214,7 @@ export default function WorkspacePage() {
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        approvalToken?: string;
         error?: string;
         needsWriteScope?: boolean;
       };
@@ -217,7 +223,7 @@ export default function WorkspacePage() {
       }
       setReplyDrafts((prev) =>
         prev.map((d) =>
-          d.commentId === draft.commentId ? { ...d, posted: true } : d
+          d.commentId === draft.commentId ? { ...d, approvalToken: data.approvalToken } : d
         )
       );
     } catch (err) {
@@ -232,6 +238,8 @@ export default function WorkspacePage() {
       <TopHudNav status={status} />
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6">
+        <GmailPanel />
+        {eventApproval && <div className="rounded-xl border border-cyan-400/30 p-4"><p className="text-sm text-cyan-100">{eventMessage}</p><ActionApproval key={eventApproval} token={eventApproval} onCancel={() => setEventApproval(null)} onComplete={() => void loadWorkspaceData()} /></div>}
         {oauthBanner && (
           <div className="rounded-xl border border-cyan-400/40 bg-sky-500/15 px-4 py-2.5 text-xs text-cyan-100">
             {oauthBanner}
@@ -553,13 +561,13 @@ export default function WorkspacePage() {
                     </p>
                     <textarea
                       value={draft.draftReply}
-                      disabled={draft.posted}
+                      disabled={draft.posted || Boolean(draft.approvalToken)}
                       onChange={(e) => {
                         const val = e.target.value;
                         setReplyDrafts((prev) =>
                           prev.map((d) =>
                             d.commentId === draft.commentId
-                              ? { ...d, draftReply: val }
+                              ? { ...d, draftReply: val, approvalToken: undefined }
                               : d
                           )
                         );
@@ -567,6 +575,7 @@ export default function WorkspacePage() {
                       rows={2}
                       className="w-full rounded-lg border border-sky-500/30 bg-[var(--surface-base)] p-2 text-xs text-sky-100 focus:border-cyan-400 focus:outline-none disabled:opacity-60"
                     />
+                    {draft.approvalToken && <ActionApproval key={draft.approvalToken} token={draft.approvalToken} onCancel={() => setReplyDrafts((previous) => previous.map((item) => item.commentId === draft.commentId ? { ...item, approvalToken: undefined } : item))} onComplete={() => setReplyDrafts((previous) => previous.map((item) => item.commentId === draft.commentId ? { ...item, posted: true } : item))} />}
                     <div className="flex justify-end">
                       {draft.posted ? (
                         <span className="flex items-center gap-1 font-mono text-xs text-cyan-300">
@@ -577,14 +586,14 @@ export default function WorkspacePage() {
                         <button
                           type="button"
                           onClick={() => handleApproveAndPostReply(draft)}
-                          disabled={postingId === draft.commentId}
+                          disabled={postingId !== null || Boolean(draft.approvalToken)}
                           className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-sky-600 to-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
                         >
                           <Send className="h-3 w-3" />
                           <span>
                             {postingId === draft.commentId
                               ? "Posting..."
-                              : "Approve & Post"}
+                                : "Review before posting"}
                           </span>
                         </button>
                       )}

@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   }
 
   const mode =
-    req.nextUrl.searchParams.get("mode") === "write" ? "write" : "readonly";
+    req.nextUrl.searchParams.get("mode") === "gmail" ? "gmail" : req.nextUrl.searchParams.get("mode") === "write" ? "write" : "readonly";
   const returnTo = safeReturnPath(req.nextUrl.searchParams.get("next"));
   const nonce = crypto.randomBytes(16).toString("hex");
   const statePayload = JSON.stringify({ nonce, returnTo });

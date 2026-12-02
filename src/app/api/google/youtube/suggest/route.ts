@@ -1,3 +1,4 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { generateYouTubeInsights } from "@/lib/gemini";
 import { fetchYouTubeDashboard } from "@/lib/google-apis";
@@ -6,6 +7,8 @@ import { getAllMemories, mergeMemories } from "@/lib/memory-store";
 import type { MemoryItem } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
+  try { await requireOwner(true); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const auth = await getValidGoogleAccessToken();
     if (!auth) {

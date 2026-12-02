@@ -20,6 +20,7 @@ import {
   MessageCircle,
 } from "lucide-react";
 import { JarvisCore, type CoreState } from "@/components/JarvisCore";
+import { ActionApproval } from "@/components/ActionApproval";
 import { MeetingModeModal } from "@/components/MeetingModeModal";
 import { MorningBriefModal } from "@/components/MorningBriefModal";
 import { TopHudNav } from "@/components/TopHudNav";
@@ -31,6 +32,8 @@ import { ExternalLaunchLinks } from "@/components/ExternalLaunchLinks";
 import { WAKE_STORAGE_KEY, wakeEnabledByDefault } from "@/lib/appearance";
 import {
   loadLocalChat,
+  setStorageIdentity,
+  syncLocalMemories,
   loadLocalMemories,
   loadLocalWatchlist,
   mergeClientMemories,
@@ -52,6 +55,8 @@ export default function JarvisHomePage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState("");
   const [isThinking, setIsThinking] = useState(false);
+  const [executing, setExecuting] = useState(false);
+  const [lastError, setLastError] = useState(false);
 
   const [wakeWordEnabled, setWakeWordEnabled] = useState(true);
   const [voicePrefsReady, setVoicePrefsReady] = useState(false);
@@ -62,6 +67,7 @@ export default function JarvisHomePage() {
   const [research, setResearch] = useState(false);
   const [online, setOnline] = useState(true);
   const sendingRef = useRef(false);
+  const executions = useRef(new Set<string>());
   const requestRef = useRef<AbortController | null>(null);
 
   // Morning Brief modal state
@@ -75,52 +81,39 @@ export default function JarvisHomePage() {
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Hydrate memories, chat history & backend status
+  // Identity is established before reading device-specific personal data.
   useEffect(() => {
-    const localMem = loadLocalMemories();
-    const localChat = loadLocalChat();
+    let cancelled = false;
+    void fetch("/api/status").then((r) => r.json()).then(async (d: AppStatusResponse) => {
+      if (cancelled) return;
+      setStatus(d); setStorageIdentity(d.ownerAllowed ? d.google.email : undefined);
+      setMemories(d.ownerAllowed ? loadLocalMemories() : []); setMessages(d.ownerAllowed ? loadLocalChat() : []);
+      if (d.ownerAllowed && d.hasServerMemoryStore) { try { const merged = await syncLocalMemories(); if (!cancelled) setMemories(merged); } catch {} }
+    }).catch(() => {});
     queueMicrotask(() => {
-      setMemories(localMem);
-      setMessages(localChat);
-      try { setFastVoice(localStorage.getItem("jarvis-voice-mode-v2") !== "natural"); } catch { /* Use the free device voice by default. */ }
-      try { setWakeWordEnabled(wakeEnabledByDefault(localStorage.getItem(WAKE_STORAGE_KEY))); } catch { /* Keep wake listening enabled. */ }
-      try { setConversationEnabled(localStorage.getItem("jarvis-conversation") !== "false"); } catch { /* Conversation is on by default. */ }
+      try { setFastVoice(localStorage.getItem("jarvis-voice-mode-v2") !== "natural"); setWakeWordEnabled(wakeEnabledByDefault(localStorage.getItem(WAKE_STORAGE_KEY))); setConversationEnabled(localStorage.getItem("jarvis-conversation") !== "false"); } catch {}
       setVoicePrefsReady(true);
     });
-
-    fetch("/api/status")
-      .then((r) => r.json())
-      .then((d: AppStatusResponse) => setStatus(d))
-      .catch(() => {});
-
-    fetch("/api/memories")
-      .then((r) => r.json())
-      .then((d: { memories?: MemoryItem[] }) => {
-        if (Array.isArray(d.memories)) {
-          const merged = mergeClientMemories(d.memories, localMem);
-          setMemories(merged);
-          saveLocalMemories(merged);
-        }
-      })
-      .catch(() => {});
+    return () => { cancelled = true; };
   }, []);
-
   useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    update();
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-      requestRef.current?.abort();
-    };
-  }, []);
+    if (!status?.ownerAllowed || !status.hasServerMemoryStore || isThinking) return;
+    let cancelled = false;
+    const sync = () => { if (document.visibilityState === "visible" && navigator.onLine) void syncLocalMemories().then((items) => { if (!cancelled) setMemories(items); }).catch(() => {}); };
+    const timer = setInterval(sync, 30000); window.addEventListener("focus", sync);
+    return () => { cancelled = true; clearInterval(timer); window.removeEventListener("focus", sync); };
+  }, [status, isThinking]);
 
   useEffect(() => {
     const log = chatEndRef.current?.parentElement;
     log?.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
   }, [messages, isThinking]);
+  useEffect(() => {
+    const network = () => setOnline(navigator.onLine);
+    const execution = (event: Event) => { const detail = (event as CustomEvent<{ id: string; busy: boolean }>).detail; if (!detail?.id) return; if (detail.busy) executions.current.add(detail.id); else executions.current.delete(detail.id); setExecuting(executions.current.size > 0); };
+    network(); window.addEventListener("online", network); window.addEventListener("offline", network); window.addEventListener("jarvis-execution", execution);
+    return () => { window.removeEventListener("online", network); window.removeEventListener("offline", network); window.removeEventListener("jarvis-execution", execution); requestRef.current?.abort(); };
+  }, []);
 
   const sendMessageRef = useRef<(text: string) => void>(() => {});
 
@@ -143,7 +136,7 @@ export default function JarvisHomePage() {
     wakeWordEnabled,
     useBrowserVoice: fastVoice,
     conversationEnabled,
-    paused: !voicePrefsReady || meetingOpen || briefOpen || isThinking,
+    paused: !status?.ownerAllowed || !voicePrefsReady || meetingOpen || briefOpen || isThinking,
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
 
@@ -187,6 +180,7 @@ export default function JarvisHomePage() {
       const text = rawText.trim();
       if (!text || sendingRef.current) return;
       sendingRef.current = true;
+      setLastError(false);
       stopSpeaking();
 
       const userMsg: ChatMessage = {
@@ -327,6 +321,7 @@ export default function JarvisHomePage() {
         }
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
+        setLastError(true);
         const errMsg: ChatMessage = {
           id: crypto.randomUUID(),
           role: "assistant",
@@ -365,15 +360,19 @@ export default function JarvisHomePage() {
   }, [sendMessage]);
 
   const coreState: CoreState = useMemo(() => {
+    if (executing) return "executing";
     if (isSpeaking) return "speaking";
+    if (lastError || voiceError) return "error";
+    if (briefLoading || (isThinking && (research || /\b(latest|news|weather|price|look up|search)\b/i.test(messages.at(-1)?.content || "")))) return "searching";
     if (isThinking) return "thinking";
     if (isListening) return "listening";
     if (wakeWordEnabled && isWakeReady) return "armed";
     return "idle";
-  }, [isListening, isSpeaking, isThinking, isWakeReady, wakeWordEnabled]);
+  }, [isListening, isSpeaking, isThinking, isWakeReady, wakeWordEnabled, executing, lastError, voiceError, research, briefLoading, messages]);
 
   const handleClearChat = () => {
     if (sendingRef.current) return;
+    if (!window.confirm("Clear the conversation saved on this device? Your saved memories will remain.")) return;
     stopSpeaking();
     endConversation();
     setMessages([]);
@@ -385,6 +384,7 @@ export default function JarvisHomePage() {
       <TopHudNav status={status} />
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pb-8 pt-4">
+        {status && !status.ownerAllowed && <div className="mb-4 rounded-xl border border-cyan-400/40 p-4 text-sm text-cyan-100">Your assistant is private. <Link href="/workspace" className="underline">Connect the owner Google account in Workspace</Link> to activate chat, voice and personal tools.</div>}
         <header className="mission-header mb-4 flex flex-wrap items-end justify-between gap-3 p-4 sm:p-7">
           <div><p className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-300">Personal intelligence / command centre</p>
             <h1 className="mt-2 text-2xl font-light tracking-[0.16em] text-sky-50 sm:text-4xl">J.A.R.V.I.S.</h1>
@@ -697,6 +697,8 @@ export default function JarvisHomePage() {
 
                     {msg.actionResult && (
                       <div className="mt-2.5 rounded-xl border border-cyan-400/35 bg-[var(--surface-base)] p-2.5 text-xs">
+                        {msg.actionResult.event && <p className="mb-2 whitespace-pre-line">{msg.actionResult.event.title}{"\n"}{msg.actionResult.event.startIso} → {msg.actionResult.event.endIso}{"\n"}{msg.actionResult.event.timeZone}</p>}
+                        {msg.actionResult.approvalToken && <ActionApproval token={msg.actionResult.approvalToken} />}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="flex items-center gap-1.5 font-medium text-cyan-200">
                             <CalendarCheck className="h-3.5 w-3.5" />

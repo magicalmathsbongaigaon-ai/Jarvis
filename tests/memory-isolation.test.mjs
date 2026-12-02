@@ -1,35 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import vm from "node:vm";
-import { readFileSync } from "node:fs";
-import fs from "node:fs/promises";
-import path from "node:path";
 import crypto from "node:crypto";
-import ts from "typescript";
-
-test("cloud memory uses separate account keys and never exposes the old shared key anonymously", async () => {
-  let email = "first@example.com";
-  const urls = [];
-  const compiled = ts.transpileModule(readFileSync(new URL("../src/lib/memory-store.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
-  const memoryModule = { exports: {} };
-  vm.runInNewContext(compiled, {
-    module: memoryModule, exports: memoryModule.exports, process: { cwd: () => "C:/test", env: { VERCEL: "1" } },
-    fetch: async (url) => { urls.push(url); return Response.json({ result: JSON.stringify({ memories: [], watchlist: [] }) }); },
-    require(name) {
-      if (name === "node:fs/promises") return fs;
-      if (name === "node:path") return path;
-      if (name === "node:crypto") return crypto;
-      if (name === "./env") return { getServerEnv: () => ({ redisUrl: "https://redis.test", redisToken: "test" }) };
-      if (name === "./google-auth") return { readGoogleSession: async () => email ? { email } : null };
-      throw new Error("Unexpected import " + name);
-    },
-  });
-  await memoryModule.exports.getAllMemories();
-  email = "second@example.com";
-  await memoryModule.exports.getAllMemories();
-  assert.notEqual(urls[0], urls[1]);
-  assert.ok(urls.every((url) => !url.includes("personal_store%3Av1") && !url.includes("example.com")));
-  email = null;
-  assert.equal((await memoryModule.exports.getAllMemories()).length, 0);
-  assert.equal(urls.length, 2);
+import { harness } from "./harness.mjs";
+test("cloud memory round-trips JSON, isolates accounts and refuses anonymous cloud access", async () => {
+  const { load, state } = harness(); const memory = load("src/lib/memory-store.ts");
+  await memory.addMemory({ content: "Owner's preference", category: "preference", source: "manual" });
+  assert.equal((await memory.getAllMemories())[0].content, "Owner's preference");
+  state.session = { ...state.session, email: "second@test.invalid" };
+  assert.equal((await memory.getAllMemories()).length, 0);
+  state.session = null; await assert.rejects(memory.getAllMemories(), /Connect Google/);
+});
+test("legacy double-encoded per-account memory is migrated without reading the shared v1 key", async () => {
+  const { load, state } = harness(); const id = crypto.randomUUID();
+  const legacyKey = "jarvis:personal_store:v2:" + crypto.createHash("sha256").update(state.session.email).digest("hex");
+  state.values.set(legacyKey, JSON.stringify(JSON.stringify({ memories: [{ id, content: "Legacy fact", category: "fact", source: "manual", createdAt: "2026-12-01", updatedAt: "2026-12-01" }], watchlist: [] })));
+  const memory = load("src/lib/memory-store.ts"); assert.equal((await memory.getAllMemories())[0].id, id);
+  assert.ok(state.calls.every((call) => !String(call.init.body).includes("personal_store:v1")));
+});
+test("simultaneous memory writes do not overwrite another device and deletion wins over stale sync", async () => {
+  const { load } = harness(); const memory = load("src/lib/memory-store.ts"); await memory.getAllMemories();
+  await Promise.all([memory.addMemory({ content: "First device", category: "fact", source: "manual" }), memory.addMemory({ content: "Second device", category: "fact", source: "manual" })]);
+  const before = await memory.getAllMemories(); assert.equal(before.length, 2);
+  await memory.deleteMemory(before[0].id); await memory.syncMemories(before);
+  assert.equal((await memory.getAllMemories()).length, 1);
+});
+test("storage failure does not report a saved memory", async () => {
+  const { load, state } = harness(); const memory = load("src/lib/memory-store.ts"); await memory.getAllMemories(); state.failStorage = true;
+  await assert.rejects(memory.addMemory({ content: "Must not claim success", category: "fact", source: "manual" }), /unavailable/);
 });

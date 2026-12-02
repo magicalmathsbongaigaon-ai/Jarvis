@@ -47,7 +47,10 @@ export interface ChatActionResult {
     | "calendar_needs_write"
     | "open_morning_brief"
     | "youtube_hint"
+    | "calendar_proposal"
+    | "reminder_proposal"
     | "open_url";
+  approvalToken?: string;
   message: string;
   event?: PendingCalendarEvent & { htmlLink?: string };
   authUrl?: string;
@@ -98,6 +101,7 @@ export interface YouTubeCommentItem {
 }
 
 export interface CommentReplyDraft {
+  approvalToken?: string;
   commentId: string;
   videoTitle: string;
   originalAuthor: string;
@@ -133,6 +137,8 @@ export interface MeetingSummaryData {
 }
 
 export interface AppStatusResponse {
+  ownerAllowed?: boolean;
+  hasGmailRead?: boolean;
   hasGeminiKey: boolean;
   hasElevenLabs: boolean;
   hasGoogleOAuthConfig: boolean;

@@ -77,6 +77,7 @@ export function useVoiceEngine({
   const [audioLevel, setAudioLevel] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [isWakeReady, setIsWakeReady] = useState(false);
+  const [followUpOpen, setFollowUpOpen] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const generationRef = useRef(0);
@@ -104,9 +105,11 @@ export function useVoiceEngine({
   useEffect(() => {
     conversationRef.current = conversationEnabled;
     if (!conversationEnabled) followUpUntilRef.current = 0;
+    if (!conversationEnabled) queueMicrotask(() => setFollowUpOpen(false));
   }, [conversationEnabled]);
 
   const endConversation = useCallback(() => {
+    setFollowUpOpen(false);
     if (speechTimerRef.current) clearTimeout(speechTimerRef.current);
     pendingSpeechRef.current = "";
     followUpUntilRef.current = 0;
@@ -114,11 +117,13 @@ export function useVoiceEngine({
   }, []);
 
   const armFollowUp = useCallback(() => {
-    if (!conversationRef.current || !wakeWordEnabledRef.current) return;
+    if (!conversationRef.current) return;
+    setFollowUpOpen(true);
     followUpUntilRef.current = Date.now() + 20_000;
     if (followUpTimerRef.current) clearTimeout(followUpTimerRef.current);
     followUpTimerRef.current = setTimeout(() => {
       followUpUntilRef.current = 0;
+      setFollowUpOpen(false);
       setIsListening(false);
       setInterimTranscript("");
     }, 20_000);
@@ -273,9 +278,9 @@ export function useVoiceEngine({
         armFollowUp();
         // Direct-listen previously detached onend and never rearmed when
         // Voice was off. Resume after every completed command if enabled.
-        if (wakeWordEnabledRef.current) {
+        if (wakeWordEnabledRef.current || followUpUntilRef.current > Date.now()) {
           restartTimerRef.current = setTimeout(() => {
-            if (!pausedRef.current && !isSpeakingRef.current && wakeWordEnabledRef.current) {
+            if (!pausedRef.current && !isSpeakingRef.current && (wakeWordEnabledRef.current || followUpUntilRef.current > Date.now())) {
               startRecognitionRef.current("wake");
             }
           }, 120);
@@ -395,7 +400,7 @@ export function useVoiceEngine({
         if (mode === "direct") {
           setIsListening(false);
           if (
-            wakeWordEnabledRef.current &&
+            (wakeWordEnabledRef.current || followUpUntilRef.current > Date.now()) &&
             !pausedRef.current &&
             !isSpeakingRef.current
           ) {
@@ -412,7 +417,7 @@ export function useVoiceEngine({
 
         if (
           mode === "wake" &&
-          wakeWordEnabledRef.current &&
+          (wakeWordEnabledRef.current || followUpUntilRef.current > Date.now()) &&
           !pausedRef.current &&
           !isSpeakingRef.current
         ) {
@@ -455,7 +460,7 @@ export function useVoiceEngine({
       return () => clearTimeout(t);
     }
 
-    if (wakeWordEnabled) {
+    if (wakeWordEnabled || (conversationEnabled && followUpOpen)) {
       const t = setTimeout(() => {
         if (!pausedRef.current && !isSpeakingRef.current && modeRef.current !== "direct") {
           startRecognition("wake");
@@ -477,6 +482,8 @@ export function useVoiceEngine({
     return () => clearTimeout(t);
   }, [
     wakeWordEnabled,
+    conversationEnabled,
+    followUpOpen,
     paused,
     isSpeaking,
     startRecognition,

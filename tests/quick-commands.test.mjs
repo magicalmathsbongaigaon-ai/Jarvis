@@ -46,6 +46,9 @@ test("chat endpoint works for saved websites and standard links even when Gemini
   vm.runInNewContext(compiled, {
     module: hookModule, exports: hookModule.exports, Response, ReadableStream, TextEncoder,
     require(name) {
+      if (name === "@/lib/access") return { requireOwner: async () => ({ email: "owner@test" }), AccessError: class extends Error {} };
+      if (name === "@/lib/actions") return { proposeAction: () => "test-proposal" };
+      if (name === "@/lib/gmail") return {};
       if (name === "next/server") return { NextResponse: { json: Response.json } };
       if (name === "@/lib/gemini") return { runJarvisChat: async () => { aiCalls++; throw new Error("503 UNAVAILABLE"); } };
       if (name === "@/lib/quick-commands") return { resolveQuickCommand };

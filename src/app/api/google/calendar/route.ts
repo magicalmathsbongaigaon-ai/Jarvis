@@ -1,12 +1,15 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { runJarvisChat } from "@/lib/gemini";
+import { proposeAction } from "@/lib/actions";
 import {
-  createGoogleCalendarEvent,
   fetchTodayCalendarEvents,
 } from "@/lib/google-apis";
 import { getValidGoogleAccessToken, hasScope } from "@/lib/google-auth";
 
 export async function GET(req: NextRequest) {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const auth = await getValidGoogleAccessToken();
     if (!auth) {
@@ -50,6 +53,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  try { await requireOwner(false); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const auth = await getValidGoogleAccessToken();
     if (!auth) {
@@ -134,11 +139,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const created = await createGoogleCalendarEvent(
-      auth.accessToken,
-      eventData
-    );
-    return NextResponse.json({ created });
+    return NextResponse.json({ proposal: eventData, approvalToken: proposeAction({ kind: "calendar", args: eventData }) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Calendar create failed" },

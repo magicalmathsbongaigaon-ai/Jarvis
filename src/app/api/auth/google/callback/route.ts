@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { safeReturnPath } from "@/lib/safe-return";
+import { configuredOwner } from "@/lib/identity";
 import { NextRequest, NextResponse } from "next/server";
 import { getBaseUrl, getServerEnv } from "@/lib/env";
 import {
@@ -91,6 +92,7 @@ export async function GET(req: NextRequest) {
     // Profile optional
   }
 
+  if (!profile.email || profile.email.toLowerCase() !== configuredOwner()) return NextResponse.redirect(new URL("/workspace?error=owner_account_required", baseUrl));
   const existing = await readGoogleSession();
   const sameAccount = Boolean(profile.email && profile.email === existing?.email);
   await writeGoogleSessionCookie({

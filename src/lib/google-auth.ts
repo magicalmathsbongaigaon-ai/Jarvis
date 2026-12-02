@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { decryptJson, encryptJson } from "./crypto";
 import { getBaseUrl, getServerEnv } from "./env";
+import { readDocument, atomicDocument, cloudStorageConfigured } from "./durable-store";
+import { configuredOwner } from "./identity";
 
 export const GOOGLE_SESSION_COOKIE = "jarvis_google_session";
 export const GOOGLE_OAUTH_STATE_COOKIE = "jarvis_google_oauth_state";
@@ -37,14 +39,14 @@ export function hasScope(session: GoogleSessionData | null, scope: string): bool
 export function buildGoogleAuthUrl(params: {
   redirectUri: string;
   state: string;
-  mode: "readonly" | "write";
+  mode: "readonly" | "write" | "gmail";
 }): string {
   const { googleClientId } = getServerEnv();
   if (!googleClientId) {
     throw new Error("GOOGLE_CLIENT_ID is not configured.");
   }
 
-  const scopes = params.mode === "write" ? WRITE_SCOPES : READONLY_SCOPES;
+  const scopes = params.mode === "gmail" ? [...READONLY_SCOPES, "https://www.googleapis.com/auth/gmail.readonly"] : params.mode === "write" ? WRITE_SCOPES : READONLY_SCOPES;
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", googleClientId);
   url.searchParams.set("redirect_uri", params.redirectUri);
@@ -84,15 +86,22 @@ export async function writeGoogleSessionCookie(
 }
 
 export async function clearGoogleSessionCookie(): Promise<void> {
+  const session = await readGoogleSession();
+  if (session?.email?.toLowerCase() === configuredOwner() && cloudStorageConfigured()) await atomicDocument("google-background", () => ({ encrypted: "" }), (state) => { state.encrypted = ""; });
   const cookieStore = await cookies();
   cookieStore.delete(GOOGLE_SESSION_COOKIE);
 }
 
-export async function getValidGoogleAccessToken(): Promise<{
+export async function enableBackgroundGoogle() {
+  const session = await readGoogleSession();
+  if (session && cloudStorageConfigured()) await atomicDocument("google-background", () => ({ encrypted: "" }), (state) => { state.encrypted = encryptJson(session); });
+}
+export async function getValidGoogleAccessToken(background = false): Promise<{
   session: GoogleSessionData;
   accessToken: string;
 } | null> {
-  const session = await readGoogleSession();
+  const saved = background ? await readDocument("google-background", () => ({ encrypted: "" })) : null;
+  const session = background ? decryptJson<GoogleSessionData>(saved?.encrypted || "") : await readGoogleSession();
   if (!session) return null;
 
   if (session.expiresAt > Date.now() + 60_000) {
@@ -100,7 +109,7 @@ export async function getValidGoogleAccessToken(): Promise<{
   }
 
   if (!session.refreshToken) {
-    return { session, accessToken: session.accessToken };
+    return null;
   }
 
   const { googleClientId, googleClientSecret } = getServerEnv();
@@ -117,9 +126,10 @@ export async function getValidGoogleAccessToken(): Promise<{
       refresh_token: session.refreshToken,
       grant_type: "refresh_token",
     }),
-  });
+    signal: AbortSignal.timeout(10000),
+  }).catch(() => null);
 
-  if (!res.ok) {
+  if (!res?.ok) {
     return null;
   }
 
@@ -137,7 +147,8 @@ export async function getValidGoogleAccessToken(): Promise<{
   };
 
   try {
-    await writeGoogleSessionCookie(updated);
+    if (background) await atomicDocument("google-background", () => ({ encrypted: "" }), (state) => { state.encrypted = encryptJson(updated); });
+    else await writeGoogleSessionCookie(updated);
   } catch {
     // Ignore cookie mutation errors if called from non-mutable context
   }

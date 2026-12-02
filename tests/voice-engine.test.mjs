@@ -45,7 +45,7 @@ function setup({ wakeWordEnabled = true, conversationEnabled = false, useBrowser
     fetch: async () => { requests++; throw new Error("Unexpected network request"); },
     setTimeout: (callback, delay = 0) => { const id = ++nextTimer; timers.set(id, { callback, at: tick + delay }); return id; },
     clearTimeout: (id) => timers.delete(id), requestAnimationFrame: () => 1, cancelAnimationFrame() {},
-    AbortController, console,
+    AbortController, console, queueMicrotask,
   });
   const engine = hookModule.exports.useVoiceEngine({ lang: "en-IN", wakeWordEnabled, conversationEnabled, useBrowserVoice, onCommand: (command) => commands.push(command) });
   const cleanups = effects.map((effect) => effect()).filter((cleanup) => typeof cleanup === "function");
@@ -108,6 +108,12 @@ test("a hidden document cannot restart direct microphone capture", () => {
   app.visibility("hidden");
   app.engine.startDirectListening();
   assert.equal(app.recognizers.length, 0);
+});
+
+test("finishing a reply requests a follow-up window even when wake phrases are OFF", async () => {
+  const app = setup({ wakeWordEnabled: false, conversationEnabled: true });
+  await app.engine.speak("Which option would you like, Boss?"); app.utterances[0].onend(); assert.equal(app.states[6], true);
+  app.advance(20000); assert.equal(app.states[6], false);
 });
 
 test("spoken stop exits direct conversation instead of capturing the next sentence", () => {

@@ -1,3 +1,4 @@
+import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { summarizeMeetingTranscript } from "@/lib/gemini";
 import {
@@ -8,6 +9,8 @@ import {
 import type { MemoryItem } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
+  try { await requireOwner(true); } catch (err) { return NextResponse.json({ error: err instanceof Error ? err.message : "Access denied." }, { status: err instanceof AccessError ? err.status : 503 }); }
+
   try {
     const body = (await req.json()) as {
       transcript?: string;
@@ -15,8 +18,8 @@ export async function POST(req: NextRequest) {
       clientNowIso?: string;
     };
 
-    const transcript = body.transcript?.trim();
-    if (!transcript || transcript.length < 15) {
+    const transcript = typeof body?.transcript === "string" ? body.transcript.trim() : "";
+    if (!transcript || transcript.length < 15 || transcript.length > 80000) {
       return NextResponse.json(
         {
           error:

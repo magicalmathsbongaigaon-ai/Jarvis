@@ -12,8 +12,12 @@ import {
   X,
 } from "lucide-react";
 import { TopHudNav } from "@/components/TopHudNav";
+import { ActionApproval } from "@/components/ActionApproval";
 import {
   loadLocalMemories,
+  setStorageIdentity,
+  syncLocalMemories,
+  markMemoryDeleted,
   loadLocalWatchlist,
   mergeClientMemories,
   saveLocalMemories,
@@ -39,6 +43,8 @@ const CATEGORIES: Array<{ value: MemoryCategory | "all"; label: string }> = [
 
 export default function MemoryPage() {
   const [status, setStatus] = useState<AppStatusResponse | null>(null);
+  const [deletePreview, setDeletePreview] = useState<{ id: string; content: string; token: string } | null>(null);
+  const [syncError, setSyncError] = useState("");
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [filterCat, setFilterCat] = useState<MemoryCategory | "all">("all");
   const [search, setSearch] = useState("");
@@ -55,38 +61,16 @@ export default function MemoryPage() {
   const [tickerName, setTickerName] = useState("");
 
   useEffect(() => {
-    const localMem = loadLocalMemories();
-    const localWatch = loadLocalWatchlist();
-    queueMicrotask(() => {
-      setMemories(localMem);
-      setWatchlist(localWatch);
-    });
-
-    fetch("/api/status")
-      .then((r) => r.json())
-      .then((d: AppStatusResponse) => setStatus(d))
-      .catch(() => {});
-
-    fetch("/api/memories")
-      .then((r) => r.json())
-      .then((d: { memories?: MemoryItem[] }) => {
-        if (Array.isArray(d.memories)) {
-          const merged = mergeClientMemories(d.memories, localMem);
-          setMemories(merged);
-          saveLocalMemories(merged);
-        }
-      })
-      .catch(() => {});
-
-    fetch("/api/watchlist")
-      .then((r) => r.json())
-      .then((d: { watchlist?: WatchlistItem[] }) => {
-        if (Array.isArray(d.watchlist) && d.watchlist.length) {
-          setWatchlist(d.watchlist);
-          saveLocalWatchlist(d.watchlist);
-        }
-      })
-      .catch(() => {});
+    let cancelled = false;
+    void fetch("/api/status").then((r) => r.json()).then(async (d: AppStatusResponse) => {
+      if (cancelled) return; setStatus(d); setStorageIdentity(d.ownerAllowed ? d.google.email : undefined);
+      if (!d.ownerAllowed) return;
+      setMemories(loadLocalMemories()); setWatchlist(loadLocalWatchlist());
+      if (d.hasServerMemoryStore) { try { const items = await syncLocalMemories(); if (!cancelled) setMemories(items); } catch { if (!cancelled) setSyncError("Cloud sync is unavailable. Device changes are kept locally and will retry when you reopen Memory."); } }
+      if (!d.hasServerMemoryStore) return;
+      try { const r = await fetch("/api/watchlist"); const data = await r.json(); if (r.ok && Array.isArray(data.watchlist) && !cancelled) { setWatchlist(data.watchlist); saveLocalWatchlist(data.watchlist); } } catch {}
+    }).catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   const filteredMemories = useMemo(() => {
@@ -167,16 +151,8 @@ export default function MemoryPage() {
   };
 
   const handleDelete = async (id: string) => {
-    try {
-      await fetch(`/api/memories?id=${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-    } catch {
-      // Ignore
-    }
-    const updated = memories.filter((m) => m.id !== id);
-    setMemories(updated);
-    saveLocalMemories(updated);
+    if (!status?.hasServerMemoryStore) { const memory = memories.find((item) => item.id === id); if (memory && window.confirm(`Delete this device-only memory?\n${memory.content}`)) { markMemoryDeleted(id); const remaining = memories.filter((item) => item.id !== id); setMemories(remaining); saveLocalMemories(remaining); } return; }
+    try { const response = await fetch(`/api/memories?id=${encodeURIComponent(id)}`, { method: "DELETE" }); const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not prepare deletion."); const memory = memories.find((m) => m.id === id); if (memory) setDeletePreview({ id, content: memory.content, token: data.approvalToken }); } catch (err) { setSyncError(err instanceof Error ? err.message : "Deletion failed."); }
   };
 
   const handleAddTicker = async (e: React.FormEvent) => {
@@ -218,6 +194,9 @@ export default function MemoryPage() {
       <TopHudNav status={status} />
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6">
+        {syncError && <p role="alert" className="rounded-xl border border-amber-400/30 p-3 text-sm text-amber-200">{syncError}</p>}
+        {deletePreview && <section className="rounded-xl border border-cyan-400/30 p-4"><p className="text-sm text-cyan-100">Delete this exact memory?</p><p className="mt-2 text-sm text-sky-200">{deletePreview.content}</p><ActionApproval key={deletePreview.token} token={deletePreview.token} onComplete={() => { markMemoryDeleted(deletePreview.id); const remaining = memories.filter((m) => m.id !== deletePreview.id); setMemories(remaining); saveLocalMemories(remaining); setDeletePreview(null); }} /></section>}
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="flex items-center gap-2 font-mono text-lg font-bold tracking-[0.14em] text-cyan-200 uppercase">
