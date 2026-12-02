@@ -92,6 +92,12 @@ export function useVoiceEngine({
   const ttsAbortRef = useRef<AbortController | null>(null);
   const audioUrlRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    // Load the device's voice catalog before the first reply, without holding
+    // up recognition or making an application TTS request.
+    window.speechSynthesis?.getVoices();
+  }, []);
+
   // Called by the enable/microphone button so mobile browsers can unlock
   // audio during a user gesture, before the wake phrase arrives.
   const prepareVoice = useCallback(() => {
@@ -430,13 +436,20 @@ export function useVoiceEngine({
       utter.lang = lang;
       const voices = window.speechSynthesis.getVoices();
       const language = lang.split("-")[0].toLowerCase();
-      const voice = voices.find((v) => v.localService && v.lang.toLowerCase() === lang.toLowerCase())
-        || voices.find((v) => v.localService && v.lang.toLowerCase().startsWith(language))
-        || voices.find((v) => v.lang.toLowerCase().startsWith(language));
+      const matchesLanguage = (voice: SpeechSynthesisVoice) => voice.lang.toLowerCase().split(/[-_]/)[0] === language;
+      // Web Speech has no gender field. Prefer clearly named male voices;
+      // otherwise preserve the user's language and use a slightly lower pitch.
+      const maleName = /\b(male|george|david|daniel|ryan|mark|ravi|prabhat|rishi|aaron|alex|thomas)\b/i;
+      const candidates = voices.filter(matchesLanguage);
+      const voice = candidates.find((v) => v.localService && maleName.test(v.name))
+        || candidates.find((v) => v.localService && v.lang.toLowerCase() === lang.toLowerCase())
+        || candidates.find((v) => v.localService)
+        || candidates.find((v) => maleName.test(v.name))
+        || candidates[0];
       if (voice) utter.voice = voice;
       const speechGeneration = speechGenerationRef.current;
-      utter.rate = 1.03;
-      utter.pitch = 0.92;
+      utter.rate = 1.06;
+      utter.pitch = 0.85;
       utter.onstart = () => {
         if (speechGeneration !== speechGenerationRef.current) return;
         isSpeakingRef.current = true;
@@ -479,8 +492,17 @@ export function useVoiceEngine({
       setVoiceError(null);
 
       const speechGeneration = speechGenerationRef.current;
-      if (useBrowserVoice && typeof window !== "undefined" && "speechSynthesis" in window) {
-        speakWithBrowserFallback(clean);
+      if (useBrowserVoice) {
+        if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+          setVoiceError("Device speech is unavailable in this browser. Try Chrome, Edge or Safari.");
+          return;
+        }
+        try {
+          speakWithBrowserFallback(clean);
+        } catch {
+          stopSpeaking();
+          setVoiceError("Device speech could not start. Tap the microphone once and try replay.");
+        }
         return;
       }
       const abort = new AbortController();

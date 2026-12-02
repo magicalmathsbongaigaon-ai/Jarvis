@@ -10,7 +10,7 @@ const compiled = ts.transpileModule(readFileSync(new URL("../src/hooks/useVoiceE
 
 // Run the real hook's event handlers against a controlled speech recognizer.
 // Browser recognition timing itself requires a microphone/device test.
-function setup({ wakeWordEnabled = true, useBrowserVoice = true } = {}) {
+function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ localService: false, lang: "en-IN", name: "Remote" }, { localService: true, lang: "en-IN", name: "Device" }], deviceSpeechAvailable = true } = {}) {
   const effects = [], recognizers = [], commands = [], utterances = [], states = [], timers = new Map();
   let tick = 0, nextTimer = 0, beeps = 0, requests = 0;
   class Recognizer {
@@ -27,7 +27,7 @@ function setup({ wakeWordEnabled = true, useBrowserVoice = true } = {}) {
     createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() {} }; }
     resume() { return Promise.resolve(); }
   }
-  const synth = { getVoices: () => [{ localService: false, lang: "en-IN", name: "Remote" }, { localService: true, lang: "en-IN", name: "Device" }], cancel() {}, speak(utterance) { utterances.push(utterance); } };
+  const synth = { getVoices: () => voices, cancel() {}, speak(utterance) { utterances.push(utterance); } };
   const hooks = {
     useState(initial) { const index = states.length; states.push(initial); return [initial, (value) => { states[index] = value; }]; },
     useRef: (current) => ({ current }), useCallback: (callback) => callback,
@@ -36,7 +36,7 @@ function setup({ wakeWordEnabled = true, useBrowserVoice = true } = {}) {
   const hookModule = { exports: {} };
   vm.runInNewContext(compiled, {
     module: hookModule, exports: hookModule.exports, require: (name) => { assert.equal(name, "react"); return hooks; },
-    window: { SpeechRecognition: Recognizer, AudioContext, speechSynthesis: synth },
+    window: { SpeechRecognition: Recognizer, AudioContext, ...(deviceSpeechAvailable ? { speechSynthesis: synth } : {}) },
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     fetch: async () => { requests++; throw new Error("Unexpected network request"); },
     setTimeout: (callback, delay = 0) => { const id = ++nextTimer; timers.set(id, { callback, at: tick + delay }); return id; },
@@ -123,4 +123,32 @@ test("a provided-voice failure reports an error without substituting device spee
   assert.equal(app.utterances.length, 0);
   assert.equal(app.states[1], false);
   assert.ok(app.states[4], "A visible voice error is required");
+});
+
+test("free speech prefers a local male voice in the selected language", async () => {
+  const app = setup({ voices: [
+    { localService: true, lang: "en-IN", name: "Microsoft Heera" },
+    { localService: true, lang: "fr-FR", name: "Thomas" },
+    { localService: false, lang: "en-GB", name: "Google UK English Male" },
+    { localService: true, lang: "en-GB", name: "Microsoft George" },
+  ] });
+  await app.engine.speak("Ready, Boss.");
+  assert.equal(app.utterances[0].voice.name, "Microsoft George");
+  assert.equal(app.utterances[0].pitch, 0.85);
+  assert.equal(app.requests, 0);
+});
+
+test("free speech never calls paid TTS when device speech is unsupported", async () => {
+  const app = setup({ deviceSpeechAvailable: false });
+  await app.engine.speak("Ready, Boss.");
+  assert.equal(app.requests, 0);
+  assert.equal(app.utterances.length, 0);
+  assert.match(app.states[4], /unavailable/);
+});
+
+test("an initially empty voice catalog can still use the device default", async () => {
+  const app = setup({ voices: [] });
+  await app.engine.speak("Ready, Boss.");
+  assert.equal(app.utterances.length, 1);
+  assert.equal(app.requests, 0);
 });

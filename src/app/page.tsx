@@ -23,6 +23,8 @@ import { MorningBriefModal } from "@/components/MorningBriefModal";
 import { TopHudNav } from "@/components/TopHudNav";
 import { useVoiceEngine } from "@/hooks/useVoiceEngine";
 import { readChatResponse } from "@/lib/chat-stream";
+import { getLaunchTarget, openWebsite } from "@/lib/external-links";
+import { ExternalLaunchLinks } from "@/components/ExternalLaunchLinks";
 import {
   loadLocalChat,
   loadLocalMemories,
@@ -50,7 +52,7 @@ export default function JarvisHomePage() {
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [speechLang, setSpeechLang] = useState("en-IN");
-  const [fastVoice, setFastVoice] = useState(false);
+  const [fastVoice, setFastVoice] = useState(true);
 
   // Morning Brief modal state
   const [briefOpen, setBriefOpen] = useState(false);
@@ -70,7 +72,7 @@ export default function JarvisHomePage() {
     queueMicrotask(() => {
       setMemories(localMem);
       setMessages(localChat);
-      try { setFastVoice(localStorage.getItem("jarvis-voice-mode") === "fast"); } catch { /* Use the provided ElevenLabs voice by default. */ }
+      try { setFastVoice(localStorage.getItem("jarvis-voice-mode-v2") !== "natural"); } catch { /* Use the free device voice by default. */ }
     });
 
     fetch("/api/status")
@@ -236,19 +238,19 @@ export default function JarvisHomePage() {
         }
 
         let finalAction = data.actionResult || null;
+        let websiteToOpen: string | null = null;
         if (finalAction?.type === "open_url" && finalAction.url) {
-          const opened = window.open(
-            finalAction.url,
-            "_blank",
-            "noopener,noreferrer"
-          );
-          if (!opened) {
+          const target = getLaunchTarget(finalAction.url, navigator.userAgent);
+          if (!target) {
+            finalAction = { ...finalAction, url: undefined, message: "That link is unsupported. Ask for the official website, Boss." };
+          } else if (target.appUrl) {
             finalAction = {
               ...finalAction,
-              message: `Browser blocked auto-popup — tap Open ${
-                finalAction.label || "Link"
-              } below, Boss.`,
+              message: `Tap Open ${target.appName} app below, or choose its website, Boss.`,
             };
+          } else {
+            websiteToOpen = target.webUrl;
+            finalAction = { ...finalAction, message: `Opening ${finalAction.label || "website"}, Boss.` };
           }
         }
 
@@ -264,6 +266,17 @@ export default function JarvisHomePage() {
         const finalMessages = [...nextMessages, assistantMsg];
         setMessages(finalMessages);
         saveLocalChat(finalMessages);
+
+        if (websiteToOpen) {
+          stopSpeaking();
+          openWebsite(websiteToOpen, {
+            mobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+              || window.matchMedia("(display-mode: standalone)").matches,
+            openBlank: () => window.open("about:blank", "_blank"),
+            navigate: (url) => window.location.assign(url),
+          });
+          return;
+        }
 
         if (autoSpeak && assistantMsg.content && !earlyReply) {
           void speak(assistantMsg.content);
@@ -300,6 +313,7 @@ export default function JarvisHomePage() {
       memories,
       messages,
       speak,
+      stopSpeaking,
     ]
   );
 
@@ -326,7 +340,7 @@ export default function JarvisHomePage() {
 
       <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 pb-8 pt-4">
         {/* Missing Key Notice (only shown if keys aren't configured yet) */}
-        {status && (!status.hasGeminiKey || !status.hasElevenLabs) && (
+        {status && (!status.hasGeminiKey || (!fastVoice && !status.hasElevenLabs)) && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/35 bg-sky-950/50 px-3.5 py-2.5 text-xs text-sky-200">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-cyan-300" />
@@ -370,18 +384,18 @@ export default function JarvisHomePage() {
             <select
               value={fastVoice ? "fast" : "natural"}
               aria-label="Reply voice"
-              title="Fast voice uses your device's voice to avoid a separate voice-generation request."
+              title="Free device voice prefers a male voice with a deeper tone. Available voices depend on your phone or computer."
               onChange={(event) => {
                 const enabled = event.target.value === "fast";
                 stopSpeaking();
                 prepareVoice();
                 setFastVoice(enabled);
-                try { localStorage.setItem("jarvis-voice-mode", enabled ? "fast" : "natural"); } catch { /* Keep the choice for this session. */ }
+                try { localStorage.setItem("jarvis-voice-mode-v2", enabled ? "fast" : "natural"); } catch { /* Keep the choice for this session. */ }
               }}
               className="rounded-full border border-sky-500/30 bg-[#020814] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
             >
-              <option value="fast">Fast voice (device)</option>
-              <option value="natural">Jarvis voice (ElevenLabs)</option>
+              <option value="fast">Free voice (device)</option>
+              <option value="natural">ElevenLabs voice (API credits)</option>
             </select>
 
             <button
@@ -596,7 +610,7 @@ export default function JarvisHomePage() {
 
                     {msg.actionResult && (
                       <div className="mt-2.5 rounded-xl border border-cyan-400/35 bg-[#030b1a] p-2.5 text-xs">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="flex items-center gap-1.5 font-medium text-cyan-200">
                             <CalendarCheck className="h-3.5 w-3.5" />
                             {msg.actionResult.message}
@@ -629,14 +643,7 @@ export default function JarvisHomePage() {
                           )}
                           {msg.actionResult.type === "open_url" &&
                             msg.actionResult.url && (
-                              <a
-                                href={msg.actionResult.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="shrink-0 rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:brightness-110"
-                              >
-                                Open {msg.actionResult.label || "Site"}
-                              </a>
+                              <ExternalLaunchLinks url={msg.actionResult.url} label={msg.actionResult.label} />
                             )}
                         </div>
                       </div>
