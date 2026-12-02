@@ -25,6 +25,7 @@ interface ChatBody {
       memories?: MemoryItem[];
       clientNowIso?: string;
       timezone?: string;
+      research?: boolean;
 }
 
 async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
@@ -122,6 +123,7 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
       calendarEvents,
       youtubeChannel,
       onReply,
+      research: body.research === true || /\b(latest|news|weather|current price|stock price|exchange rate|search the web|look up|live score)\b/i.test(message),
     });
 
     onReply?.(result.reply);
@@ -225,15 +227,24 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
       // Also return raw extracted items in case server is Vercel stateless without KV
       extractedMemories: result.newMemories,
       actionResult,
+      sources: result.sources,
+      searchSuggestions: result.searchSuggestions,
     };
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json() as ChatBody;
+    let body: ChatBody;
+    try { body = await req.json() as ChatBody; } catch {
+      return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+    }
+    if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
     if (typeof body.message !== "string" || !body.message.trim()) {
       return NextResponse.json({ error: "Message is required." }, { status: 400 });
     }
+    if (body.message.length > 12000) return NextResponse.json({ error: "Please keep each message under 12,000 characters." }, { status: 400 });
+    body.history = Array.isArray(body.history) ? body.history.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-16).map((m) => ({ role: m.role, content: m.content.slice(0, 12000) })) : [];
+    body.memories = Array.isArray(body.memories) ? body.memories.filter((m) => m && typeof m.content === "string" && typeof m.updatedAt === "string").slice(0, 200) : [];
     if (!req.headers.get("accept")?.includes("application/x-ndjson")) {
       return NextResponse.json(await processChat(body));
     }

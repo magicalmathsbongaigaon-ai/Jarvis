@@ -10,7 +10,7 @@ const compiled = ts.transpileModule(readFileSync(new URL("../src/hooks/useVoiceE
 
 // Run the real hook's event handlers against a controlled speech recognizer.
 // Browser recognition timing itself requires a microphone/device test.
-function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ localService: false, lang: "en-IN", name: "Remote" }, { localService: true, lang: "en-IN", name: "Device" }], deviceSpeechAvailable = true } = {}) {
+function setup({ wakeWordEnabled = true, conversationEnabled = false, useBrowserVoice = true, voices = [{ localService: false, lang: "en-IN", name: "Remote" }, { localService: true, lang: "en-IN", name: "Device" }], deviceSpeechAvailable = true } = {}) {
   const effects = [], recognizers = [], commands = [], utterances = [], states = [], timers = new Map();
   const listeners = new Map();
   const testDocument = { visibilityState: "visible", addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name) => listeners.delete(name) };
@@ -47,7 +47,7 @@ function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ loc
     clearTimeout: (id) => timers.delete(id), requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     AbortController, console,
   });
-  const engine = hookModule.exports.useVoiceEngine({ lang: "en-IN", wakeWordEnabled, useBrowserVoice, onCommand: (command) => commands.push(command) });
+  const engine = hookModule.exports.useVoiceEngine({ lang: "en-IN", wakeWordEnabled, conversationEnabled, useBrowserVoice, onCommand: (command) => commands.push(command) });
   const cleanups = effects.map((effect) => effect()).filter((cleanup) => typeof cleanup === "function");
   function advance(ms) {
     tick += ms;
@@ -55,6 +55,74 @@ function setup({ wakeWordEnabled = true, useBrowserVoice = true, voices = [{ loc
   }
   return { engine, advance, recognizers, commands, utterances, states, unmount: () => cleanups.forEach((cleanup) => cleanup()), visibility: (value) => { testDocument.visibilityState = value; listeners.get("visibilitychange")?.(); }, get beeps() { return beeps; }, get requests() { return requests; } };
 }
+
+test("a spoken question accepts a follow-up without another wake phrase and waits through pauses", async () => {
+  const app = setup({ conversationEnabled: true });
+  app.advance(20);
+  await app.engine.speak("What would you like to do next, Boss?");
+  app.utterances[0].onend();
+  app.visibility("visible");
+  const rec = app.recognizers.at(-1);
+  rec.result("I want to plan", true);
+  app.advance(1200);
+  assert.deepEqual(app.commands, []);
+  rec.result("a trip");
+  app.advance(2000);
+  assert.deepEqual(app.commands, [], "An unfinished interim must not submit an earlier final");
+  rec.result("a trip tomorrow", true);
+  app.advance(1799);
+  assert.deepEqual(app.commands, []);
+  app.advance(1);
+  assert.deepEqual(app.commands, ["I want to plan a trip tomorrow"]);
+});
+
+test("direct conversation collects multiple final segments even when recognition ends", () => {
+  const app = setup({ conversationEnabled: true });
+  app.engine.startDirectListening();
+  const rec = app.recognizers.at(-1);
+  rec.result("Please explain", true);
+  app.advance(700);
+  rec.result("how this works", true);
+  rec.onend();
+  app.advance(1800);
+  assert.deepEqual(app.commands, ["Please explain how this works"]);
+});
+
+test("ending a conversation discards pending speech and idle timeout restores wake-only mode", async () => {
+  const app = setup({ conversationEnabled: true });
+  app.advance(20);
+  app.engine.armFollowUp();
+  app.recognizers.at(-1).result("not finished", true);
+  app.engine.endConversation();
+  app.advance(1800);
+  assert.deepEqual(app.commands, []);
+  app.engine.armFollowUp();
+  app.advance(20000);
+  app.recognizers.at(-1).result("ambient room speech", true);
+  app.advance(1800);
+  assert.deepEqual(app.commands, []);
+});
+
+test("a hidden document cannot restart direct microphone capture", () => {
+  const app = setup({ conversationEnabled: true });
+  app.visibility("hidden");
+  app.engine.startDirectListening();
+  assert.equal(app.recognizers.length, 0);
+});
+
+test("spoken stop exits direct conversation instead of capturing the next sentence", () => {
+  const app = setup({ conversationEnabled: true });
+  app.engine.startDirectListening();
+  const direct = app.recognizers.at(-1);
+  direct.result("stop listening", true);
+  app.advance(1800);
+  assert.equal(direct.aborted, true);
+  app.advance(120);
+  const wake = app.recognizers.at(-1);
+  wake.result("background conversation", true);
+  app.advance(1800);
+  assert.deepEqual(app.commands, []);
+});
 
 test("wake acknowledgement occurs on interim speech without sending an unfinished command", () => {
   const app = setup();

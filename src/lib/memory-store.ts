@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { getServerEnv } from "./env";
+import { readGoogleSession } from "./google-auth";
 import type { MemoryCategory, MemoryItem, WatchlistItem } from "./types";
 
 interface JarvisDataStore {
@@ -18,7 +19,11 @@ const DEFAULT_WATCHLIST: WatchlistItem[] = [
 ];
 
 const LOCAL_DATA_PATH = path.join(process.cwd(), ".jarvis-data.json");
-const REDIS_KEY = "jarvis:personal_store:v1";
+async function redisKey(): Promise<string | null> {
+  const session = await readGoogleSession();
+  if (!session?.email) return null;
+  return `jarvis:personal_store:v2:${crypto.createHash("sha256").update(session.email.toLowerCase()).digest("hex")}`;
+}
 
 function isVercelReadOnlyEnv(): boolean {
   return Boolean(process.env.VERCEL);
@@ -32,8 +37,10 @@ export function hasServerMemoryPersistence(): boolean {
 async function readFromRedis(): Promise<JarvisDataStore | null> {
   const { redisUrl, redisToken } = getServerEnv();
   if (!redisUrl || !redisToken) return null;
+  const key = await redisKey();
+  if (!key) return null;
 
-  const res = await fetch(`${redisUrl}/get/${encodeURIComponent(REDIS_KEY)}`, {
+  const res = await fetch(`${redisUrl}/get/${encodeURIComponent(key)}`, {
     headers: { Authorization: `Bearer ${redisToken}` },
     cache: "no-store",
   });
@@ -50,8 +57,10 @@ async function readFromRedis(): Promise<JarvisDataStore | null> {
 async function writeToRedis(store: JarvisDataStore): Promise<boolean> {
   const { redisUrl, redisToken } = getServerEnv();
   if (!redisUrl || !redisToken) return false;
+  const key = await redisKey();
+  if (!key) return false;
 
-  const res = await fetch(`${redisUrl}/set/${encodeURIComponent(REDIS_KEY)}`, {
+  const res = await fetch(`${redisUrl}/set/${encodeURIComponent(key)}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${redisToken}`,

@@ -16,11 +16,14 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Globe,
+  MessageCircle,
 } from "lucide-react";
 import { JarvisCore, type CoreState } from "@/components/JarvisCore";
 import { MeetingModeModal } from "@/components/MeetingModeModal";
 import { MorningBriefModal } from "@/components/MorningBriefModal";
 import { TopHudNav } from "@/components/TopHudNav";
+import { ScreenAwakeControl } from "@/components/ScreenAwakeControl";
 import { useVoiceEngine } from "@/hooks/useVoiceEngine";
 import { readChatResponse } from "@/lib/chat-stream";
 import { getLaunchTarget, openWebsite } from "@/lib/external-links";
@@ -55,6 +58,11 @@ export default function JarvisHomePage() {
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [speechLang, setSpeechLang] = useState("en-IN");
   const [fastVoice, setFastVoice] = useState(true);
+  const [conversationEnabled, setConversationEnabled] = useState(true);
+  const [research, setResearch] = useState(false);
+  const [online, setOnline] = useState(true);
+  const sendingRef = useRef(false);
+  const requestRef = useRef<AbortController | null>(null);
 
   // Morning Brief modal state
   const [briefOpen, setBriefOpen] = useState(false);
@@ -76,6 +84,7 @@ export default function JarvisHomePage() {
       setMessages(localChat);
       try { setFastVoice(localStorage.getItem("jarvis-voice-mode-v2") !== "natural"); } catch { /* Use the free device voice by default. */ }
       try { setWakeWordEnabled(wakeEnabledByDefault(localStorage.getItem(WAKE_STORAGE_KEY))); } catch { /* Keep wake listening enabled. */ }
+      try { setConversationEnabled(localStorage.getItem("jarvis-conversation") !== "false"); } catch { /* Conversation is on by default. */ }
       setVoicePrefsReady(true);
     });
 
@@ -97,7 +106,20 @@ export default function JarvisHomePage() {
   }, []);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+      requestRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const log = chatEndRef.current?.parentElement;
+    log?.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
   }, [messages, isThinking]);
 
   const sendMessageRef = useRef<(text: string) => void>(() => {});
@@ -114,11 +136,14 @@ export default function JarvisHomePage() {
     prepareVoice,
     stopSpeaking,
     speak,
+    armFollowUp,
+    endConversation,
   } = useVoiceEngine({
     lang: speechLang,
     wakeWordEnabled,
     useBrowserVoice: fastVoice,
-    paused: !voicePrefsReady || meetingOpen || isThinking,
+    conversationEnabled,
+    paused: !voicePrefsReady || meetingOpen || briefOpen || isThinking,
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
 
@@ -160,7 +185,9 @@ export default function JarvisHomePage() {
   const sendMessage = useCallback(
     async (rawText: string) => {
       const text = rawText.trim();
-      if (!text || isThinking) return;
+      if (!text || sendingRef.current) return;
+      sendingRef.current = true;
+      stopSpeaking();
 
       const userMsg: ChatMessage = {
         id: crypto.randomUUID(),
@@ -178,14 +205,17 @@ export default function JarvisHomePage() {
       let earlyReply = "";
 
       try {
+        requestRef.current = new AbortController();
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
         const res = await fetch("/api/chat", {
+          signal: requestRef.current.signal,
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
           body: JSON.stringify({
             message: text,
-            history: messages.slice(-10).map((m) => ({
+            research,
+            history: messages.slice(-16).map((m) => ({
               role: m.role,
               content: m.content,
             })),
@@ -204,6 +234,8 @@ export default function JarvisHomePage() {
           }>;
           actionResult?: ChatActionResult | null;
           error?: string;
+          sources?: ChatMessage["sources"];
+          searchSuggestions?: string;
         }>(res, (reply) => {
           earlyReply = reply;
           setMessages([...nextMessages, {
@@ -266,6 +298,8 @@ export default function JarvisHomePage() {
           timestamp: new Date().toISOString(),
           memoriesSaved: savedLabels.length ? savedLabels : undefined,
           actionResult: finalAction,
+          sources: data.sources,
+          searchSuggestions: data.searchSuggestions,
         };
 
         const finalMessages = [...nextMessages, assistantMsg];
@@ -286,11 +320,13 @@ export default function JarvisHomePage() {
         if (autoSpeak && assistantMsg.content && !earlyReply) {
           void speak(assistantMsg.content);
         }
+        armFollowUp();
 
         if (data.actionResult?.type === "open_morning_brief") {
           void handleOpenMorningBrief();
         }
       } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
         const errMsg: ChatMessage = {
           id: crypto.randomUUID(),
           role: "assistant",
@@ -308,17 +344,19 @@ export default function JarvisHomePage() {
         setMessages(finalMessages);
         saveLocalChat(finalMessages);
       } finally {
+        sendingRef.current = false;
         setIsThinking(false);
       }
     },
     [
       autoSpeak,
       handleOpenMorningBrief,
-      isThinking,
       memories,
       messages,
       speak,
       stopSpeaking,
+      armFollowUp,
+      research,
     ]
   );
 
@@ -335,6 +373,9 @@ export default function JarvisHomePage() {
   }, [isListening, isSpeaking, isThinking, isWakeReady, wakeWordEnabled]);
 
   const handleClearChat = () => {
+    if (sendingRef.current) return;
+    stopSpeaking();
+    endConversation();
     setMessages([]);
     saveLocalChat([]);
   };
@@ -343,7 +384,18 @@ export default function JarvisHomePage() {
     <div className="flex min-h-screen flex-col">
       <TopHudNav status={status} />
 
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 pb-8 pt-4">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pb-8 pt-4">
+        <header className="mission-header mb-4 flex flex-wrap items-end justify-between gap-3 p-4 sm:p-7">
+          <div><p className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-300">Personal intelligence / command centre</p>
+            <h1 className="mt-2 text-2xl font-light tracking-[0.16em] text-sky-50 sm:text-4xl">J.A.R.V.I.S.</h1>
+            <p className="mt-2 hidden text-sm text-sky-300 sm:block">At your service, Boss. What are we working on?</p></div>
+          <div className="flex gap-5 font-mono text-[10px] uppercase tracking-wider text-sky-300">
+            <div><span className="block text-sky-400">Connection</span><span className="mt-1 block text-cyan-100">{online ? "Cloud access" : "Offline"}</span></div>
+            <div><span className="block text-sky-400">Memory</span><span className="mt-1 block text-cyan-100">{memories.length} records</span></div>
+            <div><span className="block text-sky-400">Google</span><span className="mt-1 block text-cyan-100">{status?.google.connected ? "Linked" : "Not linked"}</span></div>
+          </div>
+        </header>
+        {!online && <p role="alert" className="mb-3 rounded-xl border border-amber-400/40 p-3 text-sm text-amber-200">Mobile internet is unavailable. Saved conversation is visible; AI and Google actions need a connection.</p>}
         {/* Missing Key Notice (only shown if keys aren't configured yet) */}
         {status && (!status.hasGeminiKey || (!fastVoice && !status.hasElevenLabs)) && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/35 bg-sky-950/50 px-3.5 py-2.5 text-xs text-sky-200">
@@ -360,7 +412,17 @@ export default function JarvisHomePage() {
 
         {/* Quick Mode Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-500/20 bg-[var(--surface-panel)]/80 px-3 py-2.5 backdrop-blur-md">
-          <div className="flex flex-wrap items-center gap-2">
+          <details className="relative">
+            <summary className="hud-control list-none">Voice &amp; search settings</summary>
+          <div className="absolute left-0 top-full z-50 mt-3 flex w-[min(320px,calc(100vw-48px))] flex-wrap items-center gap-2 rounded-2xl border border-sky-400/40 bg-[var(--surface-base)] p-3 shadow-2xl">
+            <ScreenAwakeControl />
+            <button type="button" aria-pressed={conversationEnabled} onClick={() => {
+              const enabled = !conversationEnabled; setConversationEnabled(enabled);
+              if (!enabled) endConversation();
+              prepareVoice();
+              try { localStorage.setItem("jarvis-conversation", String(enabled)); } catch {}
+            }} className="hud-control"><MessageCircle className="h-3.5 w-3.5" />Conversation {conversationEnabled ? "ON" : "OFF"}</button>
+            <button type="button" aria-pressed={research} onClick={() => setResearch((value) => !value)} className="hud-control" title="Research answers inside Jarvis using Google Search. Provider quota applies."><Globe className="h-3.5 w-3.5" />Live search {research ? "ON" : "AUTO"}</button>
             <button
               type="button"
               onClick={() => {
@@ -410,7 +472,8 @@ export default function JarvisHomePage() {
 
             <button
               type="button"
-              onClick={() => setAutoSpeak((v) => !v)}
+              aria-label={autoSpeak ? "Mute Jarvis replies" : "Enable spoken replies"}
+              onClick={() => { if (autoSpeak) stopSpeaking(); setAutoSpeak((v) => !v); }}
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
                 autoSpeak
                   ? "border-sky-400/50 bg-sky-500/15 text-cyan-100"
@@ -425,6 +488,7 @@ export default function JarvisHomePage() {
               <span className="hidden sm:inline">Voice</span>
             </button>
           </div>
+          </details>
 
           <div className="flex items-center gap-2">
             <button
@@ -453,8 +517,9 @@ export default function JarvisHomePage() {
           </p>
         )}
 
-        {/* Center Screen: Animated Glowing Core + Big Mic Button */}
-        <section className="my-2 flex flex-col items-center justify-center">
+        <div className="mt-4 grid items-start gap-5 lg:grid-cols-[0.85fr_1.15fr]">
+        <section className="core-panel my-2 flex flex-col items-center justify-center rounded-3xl border border-sky-500/20 px-3 pb-6">
+          <div className="mt-4 flex w-full justify-between px-3 font-mono text-[9px] uppercase tracking-[0.2em] text-sky-400"><span>Voice interface</span><span>{coreState}</span></div>
           <JarvisCore
             state={coreState}
             audioLevel={audioLevel}
@@ -475,6 +540,7 @@ export default function JarvisHomePage() {
               </p>
             ) : null}
           </div>
+          <p className="mt-3 max-w-xs text-center text-[11px] leading-relaxed text-sky-300">{conversationEnabled && wakeWordEnabled ? 'After each reply, speak naturally within 20 seconds. Short pauses are okay. Say “stop listening” to return to standby.' : 'Tap the microphone or say “Hey Jarvis” to begin.'}</p>
 
           {/* Big Mic Button */}
           <div className="mt-3 flex items-center gap-3">
@@ -521,7 +587,9 @@ export default function JarvisHomePage() {
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder='Speak or type... e.g. "Meeting kal 4 baje set karo" or "Hey Jarvis"'
-              className="flex-1 bg-transparent text-sm text-sky-50 placeholder:text-sky-400/50 focus:outline-none"
+              aria-label="Message Jarvis"
+              maxLength={12000}
+              className="min-w-0 flex-1 bg-transparent text-sm text-sky-50 placeholder:text-sky-400/50 focus:outline-none"
             />
             <button
               type="submit"
@@ -535,7 +603,7 @@ export default function JarvisHomePage() {
         </section>
 
         {/* Chat History Below */}
-        <section className="mt-4 flex flex-1 flex-col rounded-2xl border border-sky-500/20 bg-[var(--surface-base)]/80 backdrop-blur-md">
+        <section className="flex min-h-[500px] min-w-0 flex-col rounded-2xl border border-sky-500/20 bg-[var(--surface-base)]/80 backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-sky-500/15 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
@@ -547,6 +615,7 @@ export default function JarvisHomePage() {
               <button
                 type="button"
                 onClick={handleClearChat}
+                disabled={isThinking}
                 className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-sky-400 hover:bg-sky-500/10 hover:text-cyan-200 cursor-pointer"
               >
                 <Trash2 className="h-3 w-3" />
@@ -555,7 +624,7 @@ export default function JarvisHomePage() {
             )}
           </div>
 
-          <div className="flex-1 space-y-3 overflow-y-auto p-4 max-h-[380px]">
+          <div className="flex-1 space-y-3 overflow-y-auto p-4 max-h-[640px]" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions">
             {messages.length === 0 ? (
               <div className="py-8 text-center">
                 <p className="font-mono text-xs text-cyan-300/90">
@@ -609,7 +678,9 @@ export default function JarvisHomePage() {
                         </button>
                       )}
                     </div>
-                    <p className="whitespace-pre-line">{msg.content}</p>
+                    <p className="whitespace-pre-line break-words">{msg.content}</p>
+                    {!!msg.sources?.length && <div className="mt-3 border-t border-sky-500/20 pt-2"><p className="mb-2 font-mono text-[10px] uppercase text-cyan-300">Sources</p><div className="flex flex-wrap gap-2">{msg.sources.filter((source) => /^https:\/\//i.test(source.uri)).map((source, index) => <a key={source.uri} href={source.uri} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-sky-500/30 px-2 py-1 text-xs text-cyan-200 underline">{index + 1}. {source.title}</a>)}</div></div>}
+                    {msg.searchSuggestions && <iframe title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={msg.searchSuggestions} className="mt-2 h-28 w-full rounded-lg border-0 bg-white" />}
 
                     {msg.memoriesSaved && msg.memoriesSaved.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1.5 border-t border-sky-500/20 pt-2">
@@ -677,7 +748,9 @@ export default function JarvisHomePage() {
             )}
             <div ref={chatEndRef} />
           </div>
+          {messages.at(-1)?.role === "assistant" && !isThinking && <div className="flex flex-wrap gap-2 border-t border-sky-500/15 p-3">{["Tell me more", "Give me next steps", "Explain it simply"].map((prompt) => <button key={prompt} type="button" onClick={() => void sendMessage(prompt)} className="hud-control text-[11px]">{prompt}</button>)}</div>}
         </section>
+        </div>
       </main>
 
       <MorningBriefModal

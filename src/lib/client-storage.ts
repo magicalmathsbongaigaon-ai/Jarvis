@@ -18,7 +18,8 @@ export function loadLocalMemories(): MemoryItem[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(MEMORIES_KEY);
-    return raw ? (JSON.parse(raw) as MemoryItem[]) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((m): m is MemoryItem => Boolean(m && typeof m.id === "string" && typeof m.content === "string" && typeof m.updatedAt === "string")) : [];
   } catch {
     return [];
   }
@@ -54,7 +55,8 @@ export function loadLocalWatchlist(): WatchlistItem[] {
   if (typeof window === "undefined") return DEFAULT_CLIENT_WATCHLIST;
   try {
     const raw = localStorage.getItem(WATCHLIST_KEY);
-    const parsed = raw ? (JSON.parse(raw) as WatchlistItem[]) : [];
+    const data = raw ? JSON.parse(raw) : [];
+    const parsed = Array.isArray(data) ? data.filter((w): w is WatchlistItem => Boolean(w && typeof w.symbol === "string" && typeof w.name === "string")) : [];
     return parsed.length ? parsed : DEFAULT_CLIENT_WATCHLIST;
   } catch {
     return DEFAULT_CLIENT_WATCHLIST;
@@ -74,7 +76,8 @@ export function loadLocalChat(): ChatMessage[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(CHAT_KEY);
-    return raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((m): m is ChatMessage => Boolean(m && typeof m.id === "string" && typeof m.content === "string" && (m.role === "user" || m.role === "assistant"))).map((m) => ({ ...m, sources: Array.isArray(m.sources) ? m.sources.filter((s: { title?: unknown; uri?: unknown } | null) => s && typeof s.title === "string" && typeof s.uri === "string") : undefined, searchSuggestions: typeof m.searchSuggestions === "string" ? m.searchSuggestions : undefined, memoriesSaved: Array.isArray(m.memoriesSaved) ? m.memoriesSaved.filter((v: unknown) => typeof v === "string") : undefined })) : [];
   } catch {
     return [];
   }

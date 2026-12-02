@@ -60,7 +60,7 @@ export function JarvisCore({ state, audioLevel, onClick }: JarvisCoreProps) {
         type="button"
         onClick={onClick}
         aria-label="Activate Jarvis Core"
-        className="relative flex h-56 w-56 sm:h-64 sm:w-64 items-center justify-center rounded-full cursor-pointer focus:outline-none group"
+        className="relative flex h-44 w-44 sm:h-64 sm:w-64 items-center justify-center rounded-full cursor-pointer focus:outline-none group"
         style={{
           transform: `scale(${scale})`,
           transition: "transform 90ms ease-out",

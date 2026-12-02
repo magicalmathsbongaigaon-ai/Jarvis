@@ -55,6 +55,7 @@ export interface UseVoiceEngineOptions {
   onCommand: (transcript: string) => void;
   paused?: boolean; // e.g., when Meeting Mode owns the microphone
   useBrowserVoice?: boolean;
+  conversationEnabled?: boolean;
 }
 
 export function useVoiceEngine({
@@ -63,6 +64,7 @@ export function useVoiceEngine({
   onCommand,
   paused = false,
   useBrowserVoice = false,
+  conversationEnabled = false,
 }: UseVoiceEngineOptions) {
   const speechSupported = useSyncExternalStore(
     () => () => {},
@@ -94,6 +96,33 @@ export function useVoiceEngine({
   const speechGenerationRef = useRef(0);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const followUpUntilRef = useRef(0);
+  const followUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const conversationRef = useRef(conversationEnabled);
+  const pendingSpeechRef = useRef("");
+  const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    conversationRef.current = conversationEnabled;
+    if (!conversationEnabled) followUpUntilRef.current = 0;
+  }, [conversationEnabled]);
+
+  const endConversation = useCallback(() => {
+    if (speechTimerRef.current) clearTimeout(speechTimerRef.current);
+    pendingSpeechRef.current = "";
+    followUpUntilRef.current = 0;
+    if (followUpTimerRef.current) clearTimeout(followUpTimerRef.current);
+  }, []);
+
+  const armFollowUp = useCallback(() => {
+    if (!conversationRef.current || !wakeWordEnabledRef.current) return;
+    followUpUntilRef.current = Date.now() + 20_000;
+    if (followUpTimerRef.current) clearTimeout(followUpTimerRef.current);
+    followUpTimerRef.current = setTimeout(() => {
+      followUpUntilRef.current = 0;
+      setIsListening(false);
+      setInterimTranscript("");
+    }, 20_000);
+  }, []);
 
   useEffect(() => {
     // Load the device's voice catalog before the first reply, without holding
@@ -174,6 +203,8 @@ export function useVoiceEngine({
   }, [stopMeter]);
 
   const detachAndAbortCurrent = useCallback(() => {
+    if (speechTimerRef.current) clearTimeout(speechTimerRef.current);
+    pendingSpeechRef.current = "";
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
@@ -207,13 +238,13 @@ export function useVoiceEngine({
   const startRecognition = useCallback(
     (mode: "wake" | "direct") => {
       const Ctor = getSpeechRecognitionCtor();
-      if (!Ctor || pausedRef.current || isSpeakingRef.current || (mode === "wake" && permissionBlockedRef.current)) return;
+      if (!Ctor || document.visibilityState === "hidden" || pausedRef.current || isSpeakingRef.current || permissionBlockedRef.current) return;
 
       const myGen = ++generationRef.current;
       detachAndAbortCurrent();
 
       const rec = new Ctor();
-      rec.continuous = mode === "wake";
+      rec.continuous = mode === "wake" || conversationRef.current;
       rec.interimResults = true;
       rec.lang = lang;
       modeRef.current = mode;
@@ -223,6 +254,12 @@ export function useVoiceEngine({
       };
 
       const dispatchCommand = (command: string) => {
+        if (/^(?:stop listening|end conversation|go to sleep|that's all|bas|chup ho jao)[.!]?$/i.test(command.trim())) {
+          endConversation();
+          stopRecognition();
+          if (wakeWordEnabledRef.current) restartTimerRef.current = setTimeout(() => startRecognitionRef.current("wake"), 120);
+          return;
+        }
         // Detach the old recognizer so a late final result cannot dispatch twice.
         generationRef.current += 1;
         detachAndAbortCurrent();
@@ -233,6 +270,7 @@ export function useVoiceEngine({
         setIsWakeReady(false);
         modeRef.current = "off";
         onCommandRef.current(command);
+        armFollowUp();
         // Direct-listen previously detached onend and never rearmed when
         // Voice was off. Resume after every completed command if enabled.
         if (wakeWordEnabledRef.current) {
@@ -244,10 +282,25 @@ export function useVoiceEngine({
         }
       };
 
+      // Final recognition segments are not necessarily complete sentences.
+      // Accumulate them and wait through short pauses before submitting.
+      const collectSpeech = (final: string, interim: string) => {
+        armFollowUp();
+        if (speechTimerRef.current) clearTimeout(speechTimerRef.current);
+        if (final.trim()) pendingSpeechRef.current = `${pendingSpeechRef.current} ${final.trim()}`.trim();
+        setInterimTranscript(`${pendingSpeechRef.current} ${interim}`.trim());
+        if (pendingSpeechRef.current && !interim.trim()) {
+          speechTimerRef.current = setTimeout(() => {
+            const command = pendingSpeechRef.current;
+            if (myGen === generationRef.current && command) dispatchCommand(command);
+          }, 1800);
+        }
+      };
+
       if (mode === "direct") {
         setIsListening(true);
       } else {
-        setIsListening(wakeActiveWindowUntilRef.current > Date.now());
+        setIsListening(wakeActiveWindowUntilRef.current > Date.now() || followUpUntilRef.current > Date.now());
       }
 
       rec.onresult = (event) => {
@@ -266,6 +319,7 @@ export function useVoiceEngine({
         }
 
         if (mode === "direct") {
+          if (conversationRef.current) { collectSpeech(finalText, interim); return; }
           setInterimTranscript(interim || finalText.trim());
           if (finalText.trim()) {
             dispatchCommand(finalText.trim());
@@ -278,7 +332,15 @@ export function useVoiceEngine({
         const wakeRegex = /(?:\b(?:hey|hay|hi|ok|okay|yo)?\s*jarvis[h]?\b|(?:हे|हेय|हाय|ओके)?\s*जार्विस)[,:\s]*/i;
         const match = combined.match(wakeRegex);
 
+        if (!match && conversationRef.current && followUpUntilRef.current > Date.now()) {
+          // Speaking extends the response window; only silence submits it.
+          armFollowUp();
+          collectSpeech(finalText, interim);
+          return;
+        }
+
         if (match) {
+          armFollowUp();
           if (!wakeAcknowledgedRef.current || wakeActiveWindowUntilRef.current <= Date.now()) {
             acknowledgeWake();
             wakeAcknowledgedRef.current = true;
@@ -291,15 +353,18 @@ export function useVoiceEngine({
           setInterimTranscript(afterWake || "Listening, Boss...");
 
           if (finalText.trim() && afterWake.length > 1) {
-            dispatchCommand(afterWake);
+            if (conversationRef.current) collectSpeech(afterWake, "");
+            else dispatchCommand(afterWake);
           }
         } else if (
           wakeActiveWindowUntilRef.current > Date.now() &&
           finalText.trim()
         ) {
-          dispatchCommand(finalText.trim());
+          if (conversationRef.current) collectSpeech(finalText, "");
+          else dispatchCommand(finalText.trim());
         } else if (wakeActiveWindowUntilRef.current > Date.now() && interim) {
-          setInterimTranscript(interim);
+          if (conversationRef.current) { armFollowUp(); collectSpeech("", interim); }
+          else setInterimTranscript(interim);
         } else if (wakeActiveWindowUntilRef.current <= Date.now()) {
           wakeAcknowledgedRef.current = false;
           setIsListening(false);
@@ -325,6 +390,7 @@ export function useVoiceEngine({
       rec.onend = () => {
         if (myGen !== generationRef.current || modeRef.current === "off") return;
         setIsWakeReady(false);
+        if (conversationRef.current && pendingSpeechRef.current) return; // Allow the quiet-time timer to finish.
 
         if (mode === "direct") {
           setIsListening(false);
@@ -376,7 +442,7 @@ export function useVoiceEngine({
         }, 180);
       }
     },
-    [acknowledgeWake, detachAndAbortCurrent, lang]
+    [acknowledgeWake, armFollowUp, endConversation, detachAndAbortCurrent, lang, stopRecognition]
   );
 
   useEffect(() => {
@@ -423,7 +489,8 @@ export function useVoiceEngine({
     permissionBlockedRef.current = false;
     prepareVoice();
     stopSpeaking();
-    if (isListening && modeRef.current === "direct") {
+    if (isListening) {
+      endConversation();
       stopRecognition();
       if (wakeWordEnabled) {
         setTimeout(() => startRecognition("wake"), 120);
@@ -438,11 +505,13 @@ export function useVoiceEngine({
     stopSpeaking,
     wakeWordEnabled,
     prepareVoice,
+    endConversation,
   ]);
 
   useEffect(() => {
     const resume = () => {
       if (document.visibilityState === "hidden") {
+        endConversation();
         stopRecognition();
         return;
       }
@@ -457,7 +526,7 @@ export function useVoiceEngine({
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("pageshow", resume);
     };
-  }, [stopRecognition]);
+  }, [endConversation, stopRecognition]);
 
   useEffect(() => () => {
     generationRef.current += 1;
@@ -465,6 +534,7 @@ export function useVoiceEngine({
     detachAndAbortCurrent();
     speechGenerationRef.current += 1;
     ttsAbortRef.current?.abort();
+    if (followUpTimerRef.current) clearTimeout(followUpTimerRef.current);
     audioRef.current?.pause();
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
@@ -516,6 +586,7 @@ export function useVoiceEngine({
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         stopMeter();
+        armFollowUp();
       };
       utter.onerror = () => {
         if (speechGeneration !== speechGenerationRef.current) return;
@@ -527,7 +598,7 @@ export function useVoiceEngine({
       setIsSpeaking(true);
       window.speechSynthesis.speak(utter);
     },
-    [lang, stopMeter]
+    [armFollowUp, lang, stopMeter]
   );
 
   const speak = useCallback(
@@ -691,6 +762,7 @@ export function useVoiceEngine({
           isSpeakingRef.current = false;
           setIsSpeaking(false);
           stopMeter();
+          armFollowUp();
         };
         audio.onerror = () => {
           URL.revokeObjectURL(audioUrl);
@@ -711,7 +783,7 @@ export function useVoiceEngine({
         }
       }
     },
-    [speakWithBrowserFallback, stopMeter, stopRecognition, stopSpeaking, useBrowserVoice]
+    [armFollowUp, speakWithBrowserFallback, stopMeter, stopRecognition, stopSpeaking, useBrowserVoice]
   );
 
   return {
@@ -725,6 +797,8 @@ export function useVoiceEngine({
     startDirectListening,
     prepareVoice,
     stopSpeaking,
+    endConversation,
+    armFollowUp,
     speak,
   };
 }

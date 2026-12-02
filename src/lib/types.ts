@@ -28,6 +28,8 @@ export interface ChatMessage {
   timestamp: string;
   memoriesSaved?: string[];
   actionResult?: ChatActionResult | null;
+  sources?: Array<{ title: string; uri: string }>;
+  searchSuggestions?: string;
 }
 
 export interface PendingCalendarEvent {

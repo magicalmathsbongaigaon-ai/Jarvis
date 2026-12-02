@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { safeReturnPath } from "@/lib/safe-return";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerEnv } from "@/lib/env";
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
 
   const mode =
     req.nextUrl.searchParams.get("mode") === "write" ? "write" : "readonly";
-  const returnTo = req.nextUrl.searchParams.get("next") || "/workspace";
+  const returnTo = safeReturnPath(req.nextUrl.searchParams.get("next"));
   const nonce = crypto.randomBytes(16).toString("hex");
   const statePayload = JSON.stringify({ nonce, returnTo });
   const encodedState = Buffer.from(statePayload, "utf8").toString("base64url");

@@ -15,7 +15,7 @@ From this repository, run `git push -u origin main`. Sign in as the GitHub accou
 5. Deploy, then open `/api/status` and verify the configured services. Do not share the status response if signed in; it includes account details.
 6. For Google sign-in, add the exact deployed origin and `https://YOUR-DEPLOYED-HOST/api/auth/google/callback` to the Google OAuth web client. Reconnect Google on each device; local cookies do not move to the deployment.
 
-For personal use, keep deployment access restricted to your own account using Vercel's access controls. The app's existing API routes are not a multi-user authentication boundary; do not expose a shared memory database to public visitors.
+For personal use, keep deployment access restricted to your own account using Vercel's access controls. General AI routes consume your API quota and do not provide an application-wide sign-in wall. Redis memory/watchlist keys are now isolated by the signed-in Google account's hashed email; anonymous visitors cannot read or write a cloud store. The previous shared v1 Redis key is deliberately not read or migrated automatically. Browser copies of memories remain available locally. This does not turn Jarvis into a fully reviewed multi-user service.
 
 ## Install on a phone
 
@@ -42,3 +42,15 @@ Chat clients send `Accept: application/x-ndjson` to receive a reply event before
 Simple commands such as `open YouTube`, `open https://example.com` and `open my website` resolve without Gemini. A personal website must be saved in the device's memories or the configured server store. Say/type `My website is https://your-domain.com` to save it without an AI request. Missing or ambiguous personal links prompt for the address instead of guessing. Complex multi-step requests still use Gemini.
 
 Gemini requests use at most three SDK attempts with exponential backoff and jitter for transient errors (408/500/502/503/504). Permission errors and quota errors are not retried. If the model remains unavailable, chat returns a concise message rather than nested provider JSON. A temporary model outage does not block saved-link commands.
+
+## Conversation and mobile independence
+
+Open https://jarvis-yyuy.vercel.app on the phone, not a localhost URL. All AI/Google endpoints run on Vercel; the laptop can be shut down. Phone internet, configured production keys and Google authorization on the phone are still required. Chat history remains on each device. Cross-device memory requires Redis and the same Google login on both devices.
+
+Conversation is ON by default and remembers an OFF choice. With Hey Jarvis enabled, the microphone accepts follow-ups without another wake phrase for 20 seconds after a reply finishes, including when Jarvis asks a question. Each incoming speech segment extends the window. Final recognition segments accumulate, unfinished interim speech prevents submission, and 1.8 seconds of quiet after a final segment submits the combined message. Say “stop listening”, “end conversation” or “go to sleep” to return to wake-only standby. Turning Conversation OFF restores one-command voice input. Microphone denial is respected. Speech recognition timing and accuracy still depend on the browser/device; verify with the user's real phone.
+
+Keep screen awake is an optional screen wake lock while the app is visible; it uses additional battery and may be rejected by the browser or power-saving settings. It cannot keep the microphone alive with the phone locked or the app closed. Foreground resumption still respects permissions and the saved wake setting.
+
+Live search AUTO uses Google Search grounding for explicit freshness phrases such as latest, news, weather, stock price or look up. ON enables research for informational questions. Answers and supporting source links appear in chat; Google Search suggestions are displayed in a sandboxed frame when supplied by the provider. Search mode does not create calendar events or save memories. Direct open/website commands retain priority. Grounding availability, latency and charges depend on the configured Gemini model/account; no result is labelled source-verified if the provider returns no sources. General knowledge conversation stays fast without an extra research request.
+
+The command centre supports the existing six themes, responsive core/chat panels, follow-up buttons, a visible connection indicator, keyboard focus, reduced motion and mobile zoom. Review fixes include duplicate-submit prevention, internal log scrolling instead of page jumps, safe OAuth return paths, account-safe refresh tokens, input validation and recovery from malformed local storage. Automated tests use simulated recognition and model responses; live microphone performance and provider availability need device testing.

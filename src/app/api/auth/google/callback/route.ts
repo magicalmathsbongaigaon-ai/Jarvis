@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { safeReturnPath } from "@/lib/safe-return";
 import { NextRequest, NextResponse } from "next/server";
 import { getBaseUrl, getServerEnv } from "@/lib/env";
 import {
@@ -91,22 +92,20 @@ export async function GET(req: NextRequest) {
   }
 
   const existing = await readGoogleSession();
+  const sameAccount = Boolean(profile.email && profile.email === existing?.email);
   await writeGoogleSessionCookie({
     accessToken: tokenData.access_token,
-    refreshToken: tokenData.refresh_token || existing?.refreshToken,
+    refreshToken: tokenData.refresh_token || (sameAccount ? existing?.refreshToken : undefined),
     expiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000,
     scopes: tokenData.scope
       ? tokenData.scope.split(" ")
-      : existing?.scopes || [],
-    email: profile.email || existing?.email,
-    name: profile.name || existing?.name,
-    picture: profile.picture || existing?.picture,
+      : sameAccount ? existing?.scopes || [] : [],
+    email: profile.email,
+    name: profile.name,
+    picture: profile.picture,
   });
 
-  const safeReturnTo =
-    parsedState.returnTo && parsedState.returnTo.startsWith("/")
-      ? parsedState.returnTo
-      : "/workspace";
-
-  return NextResponse.redirect(new URL(`${safeReturnTo}?connected=1`, baseUrl));
+  const destination = new URL(safeReturnPath(parsedState.returnTo), baseUrl);
+  destination.searchParams.set("connected", "1");
+  return NextResponse.redirect(destination);
 }

@@ -1,5 +1,27 @@
 @import "tailwindcss";
 
+.mission-header {
+  position: relative;
+  border: 1px solid var(--theme-glow-strong);
+  border-radius: 20px 4px 20px 4px;
+  background: linear-gradient(115deg, var(--surface-raised), var(--surface-base) 75%);
+  box-shadow: inset 3px 0 var(--jarvis-secondary), 0 12px 55px var(--theme-glow);
+}
+.core-panel {
+  background: radial-gradient(ellipse at 50% 36%, var(--theme-glow), transparent 65%), var(--surface-base);
+}
+.hud-control {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--theme-glow-strong); border-radius: 999px;
+  padding: 7px 11px; font-size: 12px; color: var(--foreground);
+  background: var(--surface-panel); cursor: pointer; transition: background 150ms;
+}
+.hud-control:hover, .hud-control[aria-pressed="true"] { background: var(--theme-glow); border-color: var(--jarvis-secondary); }
+button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid var(--jarvis-secondary); outline-offset: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+}
+
 :root {
   --background: #02050d;
   --foreground: #e6f4ff;
