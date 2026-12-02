@@ -50,7 +50,7 @@ export default function JarvisHomePage() {
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [speechLang, setSpeechLang] = useState("en-IN");
-  const [fastVoice, setFastVoice] = useState(true);
+  const [fastVoice, setFastVoice] = useState(false);
 
   // Morning Brief modal state
   const [briefOpen, setBriefOpen] = useState(false);
@@ -70,7 +70,7 @@ export default function JarvisHomePage() {
     queueMicrotask(() => {
       setMemories(localMem);
       setMessages(localChat);
-      try { setFastVoice(localStorage.getItem("jarvis-fast-voice") !== "false"); } catch { /* Use fast voice by default. */ }
+      try { setFastVoice(localStorage.getItem("jarvis-voice-mode") === "fast"); } catch { /* Use the provided ElevenLabs voice by default. */ }
     });
 
     fetch("/api/status")
@@ -110,7 +110,7 @@ export default function JarvisHomePage() {
   } = useVoiceEngine({
     lang: speechLang,
     wakeWordEnabled,
-    useBrowserVoice: fastVoice || Boolean(status && !status.hasElevenLabs),
+    useBrowserVoice: fastVoice,
     paused: meetingOpen || isThinking,
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
@@ -333,7 +333,7 @@ export default function JarvisHomePage() {
               <span>
                 {!status.hasGeminiKey
                   ? "Add GEMINI_API_KEY in .env.local to activate Jarvis's brain."
-                  : "Add ELEVENLABS_API_KEY & ELEVENLABS_VOICE_ID in .env.local for ElevenLabs voice (browser voice fallback active)."}
+                  : "Configure your ElevenLabs API key and voice ID to use your provided voice."}
               </span>
             </div>
           </div>
@@ -376,7 +376,7 @@ export default function JarvisHomePage() {
                 stopSpeaking();
                 prepareVoice();
                 setFastVoice(enabled);
-                try { localStorage.setItem("jarvis-fast-voice", String(enabled)); } catch { /* Keep the choice for this session. */ }
+                try { localStorage.setItem("jarvis-voice-mode", enabled ? "fast" : "natural"); } catch { /* Keep the choice for this session. */ }
               }}
               className="rounded-full border border-sky-500/30 bg-[#020814] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
             >

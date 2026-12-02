@@ -115,3 +115,12 @@ test("permission denial stops the automatic restart loop", () => {
   app.advance(1000);
   assert.equal(app.recognizers.length, 1);
 });
+
+test("a provided-voice failure reports an error without substituting device speech", async () => {
+  const app = setup({ useBrowserVoice: false });
+  await app.engine.speak("Use my provided voice.");
+  assert.equal(app.requests, 1);
+  assert.equal(app.utterances.length, 0);
+  assert.equal(app.states[1], false);
+  assert.ok(app.states[4], "A visible voice error is required");
+});

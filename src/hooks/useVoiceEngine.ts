@@ -476,6 +476,7 @@ export function useVoiceEngine({
       if (!clean) return;
       stopSpeaking();
       stopRecognition();
+      setVoiceError(null);
 
       const speechGeneration = speechGenerationRef.current;
       if (useBrowserVoice && typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -502,10 +503,6 @@ export function useVoiceEngine({
             code?: string;
             error?: string;
           };
-          if (data.code === "ELEVENLABS_UNCONFIGURED") {
-            speakWithBrowserFallback(clean);
-            return;
-          }
           throw new Error(data.error || "TTS failed");
         }
 
@@ -633,13 +630,15 @@ export function useVoiceEngine({
           isSpeakingRef.current = false;
           setIsSpeaking(false);
           stopMeter();
+          setVoiceError("Your provided voice could not play. Tap replay to try again.");
         };
 
         if (speechGeneration !== speechGenerationRef.current) return;
         await audio.play();
-      } catch {
+      } catch (err) {
         if (speechGeneration === speechGenerationRef.current) {
-          speakWithBrowserFallback(clean);
+          stopSpeaking();
+          setVoiceError(err instanceof Error ? err.message : "Your provided voice is unavailable. Please try again.");
         }
       }
     },

@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerEnv } from "@/lib/env";
 
-const FREE_TIER_FALLBACK_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"; // George (premade)
-
 async function callElevenLabsStream(
   apiKey: string,
   voiceId: string,
@@ -53,36 +51,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Text is required" }, { status: 400 });
     }
 
-    let upstream = await callElevenLabsStream(
+    const upstream = await callElevenLabsStream(
       elevenLabsApiKey,
       elevenLabsVoiceId,
       text
     );
-    let usedFallback = false;
-
-    if (!upstream.ok && elevenLabsVoiceId !== FREE_TIER_FALLBACK_VOICE_ID) {
-      const errText = await upstream.text().catch(() => "");
-      if (
-        errText.includes("free_users_not_allowed") ||
-        errText.includes("creator tier")
-      ) {
-        upstream = await callElevenLabsStream(
-          elevenLabsApiKey,
-          FREE_TIER_FALLBACK_VOICE_ID,
-          text
-        );
-        usedFallback = true;
-      } else {
-        return NextResponse.json(
-          {
-            error: `ElevenLabs TTS failed (${upstream.status}): ${
-              errText || upstream.statusText
-            }`,
-          },
-          { status: upstream.status || 502 }
-        );
-      }
-    }
 
     if (!upstream.ok || !upstream.body) {
       const errText = await upstream.text().catch(() => "");
@@ -101,9 +74,6 @@ export async function POST(req: NextRequest) {
       headers: {
         "Content-Type": "audio/mpeg",
         "Cache-Control": "no-store",
-        ...(usedFallback
-          ? { "X-Jarvis-Voice-Fallback": FREE_TIER_FALLBACK_VOICE_ID }
-          : {}),
       },
     });
   } catch (err) {
