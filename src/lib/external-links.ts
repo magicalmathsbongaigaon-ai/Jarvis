@@ -1,3 +1,4 @@
+import { APP_SHORTCUTS } from "./app-shortcuts";
 export interface LaunchTarget {
   webUrl: string;
   appUrl?: string;
@@ -11,19 +12,7 @@ export function getLaunchTarget(rawUrl: string, userAgent = ""): LaunchTarget | 
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null;
   const webUrl = url.href;
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
-  const apps: Record<string, { name: string; packageId: string }> = {
-    "youtube.com": { name: "YouTube", packageId: "com.google.android.youtube" },
-    "m.youtube.com": { name: "YouTube", packageId: "com.google.android.youtube" },
-    "youtu.be": { name: "YouTube", packageId: "com.google.android.youtube" },
-    "instagram.com": { name: "Instagram", packageId: "com.instagram.android" },
-    "whatsapp.com": { name: "WhatsApp", packageId: "com.whatsapp" },
-    "web.whatsapp.com": { name: "WhatsApp", packageId: "com.whatsapp" },
-    "wa.me": { name: "WhatsApp", packageId: "com.whatsapp" },
-    "open.spotify.com": { name: "Spotify", packageId: "com.spotify.music" },
-    "t.me": { name: "Telegram", packageId: "org.telegram.messenger" },
-    "maps.google.com": { name: "Google Maps", packageId: "com.google.android.apps.maps" },
-  };
-  const app = apps[host] || ((host === "google.com" && /^\/maps(?:\/|$)/.test(url.pathname))
+  const app = APP_SHORTCUTS.find((entry) => entry.hosts.includes(host)) || ((host === "google.com" && /^\/maps(?:\/|$)/.test(url.pathname))
     ? { name: "Google Maps", packageId: "com.google.android.apps.maps" } : undefined);
   const mobile = /Android|iPhone|iPad|iPod/i.test(userAgent);
   if (!app || !mobile || url.protocol !== "https:" || url.port) return { webUrl };
@@ -38,8 +27,17 @@ export function getLaunchTarget(rawUrl: string, userAgent = ""): LaunchTarget | 
 
 interface LaunchEnvironment {
   mobile: boolean;
+  userAgent?: string;
   openBlank: () => { opener: unknown; location: { replace: (url: string) => void }; close: () => void } | null;
   navigate: (url: string) => void;
+}
+
+/** Attempt the supported app directly; the OS may require a tap or use its website fallback. */
+export function launchExternal(rawUrl: string, environment: LaunchEnvironment, preferApp = true): "app-attempt" | "tab" | "same-window" {
+  const target = getLaunchTarget(rawUrl, environment.userAgent);
+  if (!target) throw new Error("Jarvis received an unsupported website link.");
+  if (preferApp && target.appUrl) { environment.navigate(target.appUrl); return "app-attempt"; }
+  return openWebsite(target.webUrl, environment);
 }
 
 /** Mobile PWAs cannot depend on async popup permission after a voice command. */

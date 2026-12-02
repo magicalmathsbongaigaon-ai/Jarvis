@@ -1,9 +1,10 @@
+import { harness } from "./harness.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { resolveQuickCommand } from "../src/lib/quick-commands.ts";
+const { resolveQuickCommand } = harness().load("src/lib/quick-commands.ts");
 import { providerFailure } from "../src/lib/provider-errors.ts";
 
 const memories = [{ content: "Boss's gamezonee website URL is psgamezonee.driveanywhere.in", updatedAt: "2026-12-02T13:00:00Z" }];
@@ -29,6 +30,11 @@ test("simple service commands and explicit links are fast, compound commands rem
   assert.equal(resolveQuickCommand("open YouTube app").actionResult.url, "https://www.youtube.com/");
   assert.equal(resolveQuickCommand("open https://example.com/path?a=1").actionResult.url, "https://example.com/path?a=1");
   for (const message of ["open youtube and book a seat", "open javascript:alert(1)", "open intent://example", "open https://user:pass@example.com", "open constructor"]) assert.equal(resolveQuickCommand(message), null);
+});
+test("all registered app names and aliases resolve locally and explicit website requests do not prefer apps", () => {
+  const { APP_SHORTCUTS } = harness().load("src/lib/app-shortcuts.ts");
+  for (const app of APP_SHORTCUTS) for (const alias of app.aliases) { const command = resolveQuickCommand(`open ${alias}`); assert.equal(command.actionResult.url, app.webUrl); assert.equal(command.actionResult.preferApp, true); assert.ok(!command.reply.includes("Tap Open")); }
+  assert.equal(resolveQuickCommand("open YouTube website").actionResult.preferApp, false);
 });
 
 test("raw overloaded-provider JSON becomes an actionable safe error", () => {

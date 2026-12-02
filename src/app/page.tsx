@@ -27,7 +27,8 @@ import { TopHudNav } from "@/components/TopHudNav";
 import { ScreenAwakeControl } from "@/components/ScreenAwakeControl";
 import { useVoiceEngine } from "@/hooks/useVoiceEngine";
 import { readChatResponse } from "@/lib/chat-stream";
-import { getLaunchTarget, openWebsite } from "@/lib/external-links";
+import { getLaunchTarget, launchExternal } from "@/lib/external-links";
+import { resolveQuickCommand } from "@/lib/quick-commands";
 import { ExternalLaunchLinks } from "@/components/ExternalLaunchLinks";
 import { WAKE_STORAGE_KEY, wakeEnabledByDefault } from "@/lib/appearance";
 import {
@@ -68,6 +69,7 @@ export default function JarvisHomePage() {
   const [research, setResearch] = useState(false);
   const [online, setOnline] = useState(true);
   const sendingRef = useRef(false);
+  const messagesStartedRef = useRef(false);
   const executions = useRef(new Set<string>());
   const requestRef = useRef<AbortController | null>(null);
 
@@ -88,7 +90,7 @@ export default function JarvisHomePage() {
     void fetch("/api/status", { cache: "no-store", signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw new Error("Status unavailable"); return r.json(); }).then(async (d: AppStatusResponse) => {
       if (cancelled) return;
       setStatus(d); setStorageIdentity(d.ownerAllowed ? d.google.email : undefined, Boolean(d.isWorkspaceOwner));
-      setMemories(d.ownerAllowed ? loadLocalMemories() : []); setMessages(d.ownerAllowed ? loadLocalChat() : []);
+      setMemories(d.ownerAllowed ? loadLocalMemories() : []); if (!messagesStartedRef.current) setMessages(d.ownerAllowed ? loadLocalChat() : []);
       if (d.ownerAllowed && d.hasServerMemoryStore) { try { const merged = await syncLocalMemories(); if (!cancelled) setMemories(merged); } catch {} }
     }).catch(() => { if (!cancelled) setStatusError(true); });
     queueMicrotask(() => {
@@ -135,10 +137,10 @@ export default function JarvisHomePage() {
   } = useVoiceEngine({
     lang: speechLang,
     wakeWordEnabled,
-    useBrowserVoice: fastVoice,
+    useBrowserVoice: fastVoice || !status?.ownerAllowed,
     conversationEnabled,
-    paused: !status?.ownerAllowed || !voicePrefsReady || meetingOpen || briefOpen || isThinking,
-    blockedReason: statusError ? "Cannot verify your connection. Check mobile internet and reload Jarvis." : !status ? "Checking your Google login. Try again in a moment." : !status.ownerAllowed ? "Sign in with Google in Workspace on this phone to enable voice." : !voicePrefsReady ? "Loading voice settings. Try again in a moment." : isThinking ? "Jarvis is processing your last command. Please wait for the reply." : "Close Meeting Mode or the morning brief to use the microphone.",
+    paused: !voicePrefsReady || meetingOpen || briefOpen || isThinking,
+    blockedReason: !voicePrefsReady ? "Loading voice settings. Try again in a moment." : isThinking ? "Jarvis is processing your last command. Please wait for the reply." : "Close Meeting Mode or the morning brief to use the microphone.",
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
 
@@ -182,6 +184,7 @@ export default function JarvisHomePage() {
       const text = rawText.trim();
       if (!text || sendingRef.current) return;
       sendingRef.current = true;
+      messagesStartedRef.current = true;
       setLastError(false);
       stopSpeaking();
 
@@ -194,8 +197,18 @@ export default function JarvisHomePage() {
 
       const nextMessages = [...messages, userMsg];
       setMessages(nextMessages);
-      saveLocalChat(nextMessages);
+      if (status?.ownerAllowed) saveLocalChat(nextMessages);
       setInputText("");
+      const local = resolveQuickCommand(text, memories);
+      if (local?.actionResult?.type === "open_url" && local.actionResult.url) {
+        const reply: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: local.reply, actionResult: local.actionResult, timestamp: new Date().toISOString() };
+        const completed = [...nextMessages, reply]; setMessages(completed);
+        if (status?.ownerAllowed) saveLocalChat(completed);
+        try {
+          launchExternal(local.actionResult.url, { mobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia("(display-mode: standalone)").matches, userAgent: navigator.userAgent, openBlank: () => window.open("about:blank", "_blank"), navigate: (url) => window.location.assign(url) }, local.actionResult.preferApp !== false);
+        } catch { setLastError(true); }
+        sendingRef.current = false; return;
+      }
       setIsThinking(true);
       const assistantId = crypto.randomUUID();
       let earlyReply = "";
@@ -204,7 +217,7 @@ export default function JarvisHomePage() {
         requestRef.current = new AbortController();
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
-        const res = await fetch("/api/chat", {
+        const res = await fetch(status?.ownerAllowed ? "/api/chat" : "/api/talk", {
           signal: requestRef.current.signal,
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
@@ -272,14 +285,17 @@ export default function JarvisHomePage() {
 
         let finalAction = data.actionResult || null;
         let websiteToOpen: string | null = null;
+        let preferApp = false;
         if (finalAction?.type === "open_url" && finalAction.url) {
           const target = getLaunchTarget(finalAction.url, navigator.userAgent);
           if (!target) {
             finalAction = { ...finalAction, url: undefined, message: "That link is unsupported. Ask for the official website, Boss." };
-          } else if (target.appUrl) {
+          } else if (target.appUrl && finalAction.preferApp !== false && !/\b(?:website|web version)\b/i.test(text)) {
+            websiteToOpen = target.webUrl;
+            preferApp = true;
             finalAction = {
               ...finalAction,
-              message: `Tap Open ${target.appName} app below, or choose its website, Boss.`,
+              message: `Trying to open ${target.appName}. If the browser blocks it, use Open app below.`,
             };
           } else {
             websiteToOpen = target.webUrl;
@@ -300,16 +316,17 @@ export default function JarvisHomePage() {
 
         const finalMessages = [...nextMessages, assistantMsg];
         setMessages(finalMessages);
-        saveLocalChat(finalMessages);
+        if (status?.ownerAllowed) saveLocalChat(finalMessages);
 
         if (websiteToOpen) {
           stopSpeaking();
-          openWebsite(websiteToOpen, {
+          launchExternal(websiteToOpen, {
+            userAgent: navigator.userAgent,
             mobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
               || window.matchMedia("(display-mode: standalone)").matches,
             openBlank: () => window.open("about:blank", "_blank"),
             navigate: (url) => window.location.assign(url),
-          });
+          }, preferApp);
           return;
         }
 
@@ -339,7 +356,7 @@ export default function JarvisHomePage() {
           errMsg,
         ];
         setMessages(finalMessages);
-        saveLocalChat(finalMessages);
+        if (status?.ownerAllowed) saveLocalChat(finalMessages);
       } finally {
         sendingRef.current = false;
         setIsThinking(false);
@@ -354,6 +371,7 @@ export default function JarvisHomePage() {
       stopSpeaking,
       armFollowUp,
       research,
+      status,
     ]
   );
 
@@ -378,7 +396,7 @@ export default function JarvisHomePage() {
     stopSpeaking();
     endConversation();
     setMessages([]);
-    saveLocalChat([]);
+    if (status?.ownerAllowed) saveLocalChat([]);
   };
 
   return (
@@ -386,7 +404,8 @@ export default function JarvisHomePage() {
       <TopHudNav status={status} />
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pb-8 pt-4">
-        {status && !status.ownerAllowed && <div className="mb-4 rounded-xl border border-cyan-400/40 p-4 text-sm text-cyan-100">Your assistant is private. <Link href="/workspace" className="underline">Sign in with your Google account in Workspace</Link> to activate chat, voice and personal tools.</div>}
+        {status && !status.ownerAllowed && <div className="mb-4 rounded-xl border border-cyan-400/40 p-4 text-sm text-cyan-100">Voice chat works without signing in. <Link href="/workspace" className="underline">Sign in</Link> for your private memories, Gmail, Calendar and Instagram.</div>}
+        {statusError && <p role="status" className="mb-3 text-xs text-sky-300">Account status could not load. Guest voice chat and supported app commands remain available.</p>}
         <header className="mission-header mb-4 flex flex-wrap items-end justify-between gap-3 p-4 sm:p-7">
           <div><p className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-300">Personal intelligence / command centre</p>
             <h1 className="mt-2 text-2xl font-light tracking-[0.16em] text-sky-50 sm:text-4xl">J.A.R.V.I.S.</h1>
@@ -456,7 +475,7 @@ export default function JarvisHomePage() {
             </select>
 
             <select
-              value={fastVoice ? "fast" : "natural"}
+              value={fastVoice || !status?.ownerAllowed ? "fast" : "natural"}
               aria-label="Reply voice"
               title="Free device voice prefers a male voice with a deeper tone. Available voices depend on your phone or computer."
               onChange={(event) => {
@@ -469,7 +488,7 @@ export default function JarvisHomePage() {
               className="rounded-full border border-sky-500/30 bg-[var(--surface-base)] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
             >
               <option value="fast">Free voice (device)</option>
-              <option value="natural">ElevenLabs voice (API credits)</option>
+              <option value="natural" disabled={!status?.ownerAllowed}>ElevenLabs voice (sign-in + API credits)</option>
             </select>
 
             <button

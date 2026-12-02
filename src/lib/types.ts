@@ -56,6 +56,7 @@ export interface ChatActionResult {
   authUrl?: string;
   url?: string;
   label?: string;
+  preferApp?: boolean;
 }
 
 export interface CalendarEventItem {

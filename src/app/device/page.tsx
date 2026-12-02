@@ -2,13 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { TopHudNav } from "@/components/TopHudNav";
+import { APP_SHORTCUTS } from "@/lib/app-shortcuts";
 import { ExternalLaunchLinks } from "@/components/ExternalLaunchLinks";
 
-const apps = [
-  ["WhatsApp", "https://www.whatsapp.com/"], ["YouTube", "https://www.youtube.com/"],
-  ["Instagram", "https://www.instagram.com/"], ["Maps", "https://www.google.com/maps"],
-  ["Spotify", "https://open.spotify.com/"], ["Telegram", "https://t.me/"],
-];
+const apps = APP_SHORTCUTS.map((app) => [app.name, app.webUrl]);
 
 export default function DevicePage() {
   const [files, setFiles] = useState<File[]>([]);
@@ -30,7 +27,7 @@ export default function DevicePage() {
     <section className="space-y-3 rounded-2xl border border-sky-500/30 bg-[var(--surface-panel)] p-5">
       <h1 className="font-mono text-xl text-cyan-100">DEVICE CONTROL</h1>
       <p className="text-sm leading-relaxed text-sky-200">Open supported apps, or choose files from this device. You control which files Jarvis can read. Files in this panel stay on this device and are not sent to AI.</p>
-      <p className="text-xs leading-relaxed text-sky-300">Voice commands in Core: “Open WhatsApp”, “Open YouTube”, “Open Instagram”, “Open Maps”. On mobile, tap the Open app link to launch the installed app. The operating system decides which links an app can handle.</p>
+      <p className="text-xs leading-relaxed text-sky-300">Voice commands in Core: “Open WhatsApp”, “Open YouTube”, “Open Instagram”, “Open Maps”. Voice commands attempt the supported app directly. A mobile browser may still require a tap on Open app. The operating system decides which links an app can handle.</p>
       <div className="grid gap-3 sm:grid-cols-2">{apps.map(([name, url]) => <article key={name} className="space-y-2 rounded-xl border border-sky-500/20 p-3"><h2 className="text-sm text-cyan-100">{name}</h2><ExternalLaunchLinks url={url} label={name} /></article>)}</div>
     </section>
     <section className="space-y-4 rounded-2xl border border-sky-500/30 bg-[var(--surface-panel)] p-5">

@@ -1,4 +1,5 @@
 import type { ChatActionResult, MemoryItem } from "./types";
+import { findAppShortcut } from "./app-shortcuts";
 
 interface QuickCommand {
   reply: string;
@@ -49,17 +50,18 @@ export function resolveQuickCommand(raw: string, memories: Pick<MemoryItem, "con
     "google maps": "https://www.google.com/maps", spotify: "https://open.spotify.com/", telegram: "https://t.me/", chatgpt: "https://chatgpt.com/",
   };
   const name = target.toLowerCase().replace(/\s+(?:app|website|site)$/i, "");
-  const known = Object.hasOwn(urls, name);
-  const url = personal ? savedWebsite(memories) : (known ? urls[name] : null) || (!/\s/.test(target) ? websiteUrl(target) : null);
+  const shortcut = findAppShortcut(target) || findAppShortcut(name);
+  const known = Boolean(shortcut) || Object.hasOwn(urls, name);
+  const url = personal ? savedWebsite(memories) : shortcut?.webUrl || (known ? urls[name] : null) || (!/\s/.test(target) ? websiteUrl(target) : null);
   if (personal && !url) return {
     reply: 'Boss, apni main website ek baar save kijiye: "My website is https://your-domain.com". Phir "open my website" seedha chalega.',
     actionResult: null, newMemories: [], needsServerMemories: true,
   };
   if (!url) return null;
   const label = personal ? "your website" : target;
-  const app = known && !["google", "gmail", "chatgpt"].includes(name);
+  const app = Boolean(shortcut) && !/\s+(?:website|site)$/i.test(target);
   return {
-    reply: app ? `${target} link ready, Boss. Tap Open App or Open website.` : `Opening ${label}, Boss.`,
-    actionResult: { type: "open_url", message: `Opening ${label}`, url, label }, newMemories: [],
+    reply: app ? `Trying to open ${shortcut!.name}, Boss.` : `Opening ${label}, Boss.`,
+    actionResult: { type: "open_url", message: `Opening ${label}`, url, label, preferApp: app }, newMemories: [],
   };
 }
