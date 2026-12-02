@@ -79,6 +79,7 @@ export function useVoiceEngine({
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modeRef = useRef<"off" | "wake" | "direct">("off");
   const wakeActiveWindowUntilRef = useRef<number>(0);
+  const wakeAcknowledgedRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const pausedRef = useRef(paused);
   const wakeWordEnabledRef = useRef(wakeWordEnabled);
@@ -90,6 +91,36 @@ export function useVoiceEngine({
   const speechGenerationRef = useRef(0);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+
+  // Called by the enable/microphone button so mobile browsers can unlock
+  // audio during a user gesture, before the wake phrase arrives.
+  const prepareVoice = useCallback(() => {
+    try {
+      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") audioCtxRef.current = new window.AudioContext();
+      if (audioCtxRef.current.state === "suspended") void audioCtxRef.current.resume().catch(() => {});
+      window.speechSynthesis?.getVoices();
+    } catch { /* Recognition and typed chat still work without Web Audio. */ }
+  }, []);
+
+  const acknowledgeWake = useCallback(() => {
+    // A short local earcon acknowledges the wake phrase without a TTS request
+    // or spoken feedback that could mask the following command.
+    const ctx = audioCtxRef.current;
+    if (!ctx || ctx.state !== "running") return;
+    try {
+      const tone = ctx.createOscillator();
+      const volume = ctx.createGain();
+      tone.frequency.value = 880;
+      volume.gain.setValueAtTime(0, ctx.currentTime);
+      volume.gain.linearRampToValueAtTime(0.05, ctx.currentTime + 0.008);
+      volume.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
+      tone.connect(volume);
+      volume.connect(ctx.destination);
+      tone.onended = () => { tone.disconnect(); volume.disconnect(); };
+      tone.start();
+      tone.stop(ctx.currentTime + 0.08);
+    } catch { /* Visual acknowledgement remains available. */ }
+  }, []);
 
   useEffect(() => {
     onCommandRef.current = onCommand;
@@ -155,6 +186,7 @@ export function useVoiceEngine({
     generationRef.current += 1;
     modeRef.current = "off";
     wakeActiveWindowUntilRef.current = 0;
+    wakeAcknowledgedRef.current = false;
     detachAndAbortCurrent();
     setIsListening(false);
     setInterimTranscript("");
@@ -173,6 +205,27 @@ export function useVoiceEngine({
       rec.interimResults = true;
       rec.lang = lang;
       modeRef.current = mode;
+
+      const dispatchCommand = (command: string) => {
+        // Detach the old recognizer so a late final result cannot dispatch twice.
+        generationRef.current += 1;
+        detachAndAbortCurrent();
+        wakeActiveWindowUntilRef.current = 0;
+        wakeAcknowledgedRef.current = false;
+        setInterimTranscript("");
+        setIsListening(false);
+        modeRef.current = "off";
+        onCommandRef.current(command);
+        // Direct-listen previously detached onend and never rearmed when
+        // Voice was off. Resume after every completed command if enabled.
+        if (wakeWordEnabledRef.current) {
+          restartTimerRef.current = setTimeout(() => {
+            if (!pausedRef.current && !isSpeakingRef.current && wakeWordEnabledRef.current) {
+              startRecognitionRef.current("wake");
+            }
+          }, 120);
+        }
+      };
 
       if (mode === "direct") {
         setIsListening(true);
@@ -198,22 +251,21 @@ export function useVoiceEngine({
         if (mode === "direct") {
           setInterimTranscript(interim || finalText.trim());
           if (finalText.trim()) {
-            const cleaned = finalText.trim();
-            setInterimTranscript("");
-            setIsListening(false);
-            detachAndAbortCurrent();
-            modeRef.current = wakeWordEnabledRef.current ? "wake" : "off";
-            onCommandRef.current(cleaned);
+            dispatchCommand(finalText.trim());
           }
           return;
         }
 
         // Wake phrase mode ("Hey Jarvis")
         const combined = (finalText || interim).trim();
-        const wakeRegex = /\b(?:hey|hay|hi|ok|okay|yo|a|he)?\s*jarvis[h]?\b[,:\s]*/i;
+        const wakeRegex = /(?:\b(?:hey|hay|hi|ok|okay|yo)?\s*jarvis[h]?\b|(?:हे|हेय|हाय|ओके)?\s*जार्विस)[,:\s]*/i;
         const match = combined.match(wakeRegex);
 
         if (match) {
+          if (!wakeAcknowledgedRef.current || wakeActiveWindowUntilRef.current <= Date.now()) {
+            acknowledgeWake();
+            wakeAcknowledgedRef.current = true;
+          }
           wakeActiveWindowUntilRef.current = Date.now() + 9000;
           setIsListening(true);
           const afterWake = combined
@@ -222,22 +274,17 @@ export function useVoiceEngine({
           setInterimTranscript(afterWake || "Listening, Boss...");
 
           if (finalText.trim() && afterWake.length > 1) {
-            setInterimTranscript("");
-            setIsListening(false);
-            wakeActiveWindowUntilRef.current = 0;
-            onCommandRef.current(afterWake);
+            dispatchCommand(afterWake);
           }
         } else if (
           wakeActiveWindowUntilRef.current > Date.now() &&
           finalText.trim()
         ) {
-          setInterimTranscript("");
-          setIsListening(false);
-          wakeActiveWindowUntilRef.current = 0;
-          onCommandRef.current(finalText.trim());
+          dispatchCommand(finalText.trim());
         } else if (wakeActiveWindowUntilRef.current > Date.now() && interim) {
           setInterimTranscript(interim);
         } else if (wakeActiveWindowUntilRef.current <= Date.now()) {
+          wakeAcknowledgedRef.current = false;
           setIsListening(false);
           setInterimTranscript("");
         }
@@ -257,7 +304,7 @@ export function useVoiceEngine({
       };
 
       rec.onend = () => {
-        if (myGen !== generationRef.current) return;
+        if (myGen !== generationRef.current || modeRef.current === "off") return;
 
         if (mode === "direct") {
           setIsListening(false);
@@ -270,7 +317,7 @@ export function useVoiceEngine({
               if (myGen === generationRef.current) {
                 startRecognitionRef.current("wake");
               }
-            }, 300);
+            }, 120);
           } else {
             modeRef.current = "off";
           }
@@ -287,7 +334,7 @@ export function useVoiceEngine({
             if (myGen === generationRef.current) {
               startRecognitionRef.current("wake");
             }
-          }, 350);
+          }, 120);
         }
       };
 
@@ -306,10 +353,10 @@ export function useVoiceEngine({
               // Give up quietly if still blocked
             }
           }
-        }, 350);
+        }, 180);
       }
     },
-    [detachAndAbortCurrent, lang]
+    [acknowledgeWake, detachAndAbortCurrent, lang]
   );
 
   useEffect(() => {
@@ -324,10 +371,10 @@ export function useVoiceEngine({
 
     if (wakeWordEnabled) {
       const t = setTimeout(() => {
-        if (!pausedRef.current && !isSpeakingRef.current) {
+        if (!pausedRef.current && !isSpeakingRef.current && modeRef.current !== "direct") {
           startRecognition("wake");
         }
-      }, 80);
+      }, 20);
       return () => {
         clearTimeout(t);
         generationRef.current += 1;
@@ -353,11 +400,12 @@ export function useVoiceEngine({
 
   const startDirectListening = useCallback(() => {
     setVoiceError(null);
+    prepareVoice();
     stopSpeaking();
     if (isListening && modeRef.current === "direct") {
       stopRecognition();
       if (wakeWordEnabled) {
-        setTimeout(() => startRecognition("wake"), 200);
+        setTimeout(() => startRecognition("wake"), 120);
       }
       return;
     }
@@ -368,6 +416,7 @@ export function useVoiceEngine({
     stopRecognition,
     stopSpeaking,
     wakeWordEnabled,
+    prepareVoice,
   ]);
 
   const speakWithBrowserFallback = useCallback(
@@ -379,9 +428,17 @@ export function useVoiceEngine({
       }
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = lang;
+      const voices = window.speechSynthesis.getVoices();
+      const language = lang.split("-")[0].toLowerCase();
+      const voice = voices.find((v) => v.localService && v.lang.toLowerCase() === lang.toLowerCase())
+        || voices.find((v) => v.localService && v.lang.toLowerCase().startsWith(language))
+        || voices.find((v) => v.lang.toLowerCase().startsWith(language));
+      if (voice) utter.voice = voice;
+      const speechGeneration = speechGenerationRef.current;
       utter.rate = 1.03;
       utter.pitch = 0.92;
       utter.onstart = () => {
+        if (speechGeneration !== speechGenerationRef.current) return;
         isSpeakingRef.current = true;
         setIsSpeaking(true);
         let tick = 0;
@@ -395,15 +452,19 @@ export function useVoiceEngine({
         rafRef.current = requestAnimationFrame(pulse);
       };
       utter.onend = () => {
+        if (speechGeneration !== speechGenerationRef.current) return;
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         stopMeter();
       };
       utter.onerror = () => {
+        if (speechGeneration !== speechGenerationRef.current) return;
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         stopMeter();
       };
+      isSpeakingRef.current = true;
+      setIsSpeaking(true);
       window.speechSynthesis.speak(utter);
     },
     [lang, stopMeter]
@@ -417,7 +478,7 @@ export function useVoiceEngine({
       stopRecognition();
 
       const speechGeneration = speechGenerationRef.current;
-      if (useBrowserVoice) {
+      if (useBrowserVoice && typeof window !== "undefined" && "speechSynthesis" in window) {
         speakWithBrowserFallback(clean);
         return;
       }
@@ -593,6 +654,7 @@ export function useVoiceEngine({
     audioLevel,
     voiceError,
     startDirectListening,
+    prepareVoice,
     stopSpeaking,
     speak,
   };

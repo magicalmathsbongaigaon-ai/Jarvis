@@ -50,6 +50,7 @@ export default function JarvisHomePage() {
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [speechLang, setSpeechLang] = useState("en-IN");
+  const [fastVoice, setFastVoice] = useState(true);
 
   // Morning Brief modal state
   const [briefOpen, setBriefOpen] = useState(false);
@@ -69,6 +70,7 @@ export default function JarvisHomePage() {
     queueMicrotask(() => {
       setMemories(localMem);
       setMessages(localChat);
+      try { setFastVoice(localStorage.getItem("jarvis-fast-voice") !== "false"); } catch { /* Use fast voice by default. */ }
     });
 
     fetch("/api/status")
@@ -102,13 +104,14 @@ export default function JarvisHomePage() {
     audioLevel,
     voiceError,
     startDirectListening,
+    prepareVoice,
     stopSpeaking,
     speak,
   } = useVoiceEngine({
     lang: speechLang,
     wakeWordEnabled,
-    useBrowserVoice: status ? !status.hasElevenLabs : false,
-    paused: meetingOpen,
+    useBrowserVoice: fastVoice || Boolean(status && !status.hasElevenLabs),
+    paused: meetingOpen || isThinking,
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
 
@@ -341,7 +344,7 @@ export default function JarvisHomePage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setWakeWordEnabled((v) => !v)}
+              onClick={() => { prepareVoice(); setWakeWordEnabled((v) => !v); }}
               disabled={!speechSupported}
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer disabled:opacity-40 ${
                 wakeWordEnabled
@@ -362,6 +365,23 @@ export default function JarvisHomePage() {
               <option value="en-IN">English / Hinglish (IN)</option>
               <option value="en-US">English (US)</option>
               <option value="hi-IN">Hindi (IN)</option>
+            </select>
+
+            <select
+              value={fastVoice ? "fast" : "natural"}
+              aria-label="Reply voice"
+              title="Fast voice uses your device's voice to avoid a separate voice-generation request."
+              onChange={(event) => {
+                const enabled = event.target.value === "fast";
+                stopSpeaking();
+                prepareVoice();
+                setFastVoice(enabled);
+                try { localStorage.setItem("jarvis-fast-voice", String(enabled)); } catch { /* Keep the choice for this session. */ }
+              }}
+              className="rounded-full border border-sky-500/30 bg-[#020814] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
+            >
+              <option value="fast">Fast voice (device)</option>
+              <option value="natural">Jarvis voice (ElevenLabs)</option>
             </select>
 
             <button

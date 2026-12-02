@@ -25,6 +25,8 @@ For personal use, keep deployment access restricted to your own account using Ve
 
 This installs a PWA, not an APK or Play Store app. Chat and memories saved in browser storage stay on that device and origin. Moving from localhost to the deployed URL does not transfer them. Cloud persistence requires a configured Redis store and appropriate private access.
 
+Fast voice (device) is the default reply voice and skips the ElevenLabs request. Select Jarvis voice (ElevenLabs) to use the configured cloud voice instead. The choice is saved on that device. Enabling Hey Jarvis or tapping the microphone unlocks a short local wake acknowledgement tone; commands still wait for final speech recognition to avoid executing incomplete speech. Browser recognition and model response times still vary with the device and connection.
+
 ## Validation
 
 Use Node.js 24 LTS, then run `npm ci`, `npm test`, `npm run lint`, and `npm run build`.
