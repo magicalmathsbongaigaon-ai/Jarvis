@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     }
 
     const original = await verifyYouTubeComment(auth.accessToken, body.commentId);
-    return NextResponse.json({ approvalToken: proposeAction({ kind: "youtube", args: { commentId: original.id, text: body.replyText.trim() } }), originalComment: original.snippet?.textOriginal });
+    return NextResponse.json({ approvalToken: await proposeAction({ kind: "youtube", args: { commentId: original.id, text: body.replyText.trim() } }), originalComment: original.snippet?.textOriginal });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to post reply" },

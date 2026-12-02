@@ -1,6 +1,8 @@
 import { requireOwner, AccessError } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
-import { runJarvisChat } from "@/lib/gemini";
+import { runJarvisChat, summarizeInstagramInbox } from "@/lib/gemini";
+import { readInstagramInbox, requireInstagram } from "@/lib/instagram";
+import { prepareMarketingDraft } from "@/lib/marketing";
 import { proposeAction } from "@/lib/actions";
 import { fetchInbox } from "@/lib/gmail";
 import { resolveQuickCommand } from "@/lib/quick-commands";
@@ -41,6 +43,19 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
     };
     const directCommand = resolveQuickCommand(message, clientMemories);
     if (directCommand && !directCommand.needsServerMemories) return finishQuick(directCommand);
+
+    if (/\b(dm|dms|direct messages)\b/i.test(message) || (/\b(instagram|insta)\b/i.test(message) && /\b(inbox|messages)\b/i.test(message))) {
+      await requireOwner(true);
+      let reply: string;
+      try { const connection = await requireInstagram("instagram_business_manage_messages"); reply = await summarizeInstagramInbox(await readInstagramInbox(), connection.accountId); }
+      catch (err) { reply = `${err instanceof Error ? err.message : "Instagram DMs are unavailable."} Open Marketing to check the account connection, Boss.`; }
+      onReply?.(reply); return { reply, actionResult: null, extractedMemories: [], savedMemories: [] };
+    }
+    if (/\b(instagram|insta|gamezone|game zone)\b/i.test(message) && /\b(post|caption)\b/i.test(message) && /\b(generate|create|draft|make|banao|bana do)\b/i.test(message)) {
+      await requireOwner(true); await prepareMarketingDraft(false, message.slice(0, 1500));
+      const reply = "Your Instagram image and caption preview are ready in Marketing, Boss. Review them there and approve before anything is published.";
+      onReply?.(reply); return { reply, actionResult: null, extractedMemories: [], savedMemories: [] };
+    }
 
     const timezone = body.timezone || "Asia/Kolkata";
     const clientNowIso = body.clientNowIso || new Date().toISOString();
@@ -154,7 +169,7 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
     if (result.reminderAction) {
       const { title, dueIso } = result.reminderAction;
       if (!title.trim() || title.length > 300 || Date.parse(dueIso) <= Date.now()) throw new Error("Please choose a future reminder time.");
-      actionResult = { type: "reminder_proposal", message: `${title} · ${dueIso}`, approvalToken: proposeAction({ kind: "reminder", args: { title, due: dueIso } }) };
+      actionResult = { type: "reminder_proposal", message: `${title} · ${dueIso}`, approvalToken: await proposeAction({ kind: "reminder", args: { title, due: dueIso } }) };
     } else if (result.calendarAction?.shouldCreate) {
       // The model may recognize a scheduling request without an intent keyword.
       const calendarAuth = googleAuth || await getValidGoogleAccessToken();
@@ -193,7 +208,7 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
             type: "calendar_proposal",
             message: `Review “${evt.title}” before creating it.`,
             event: evt,
-            approvalToken: proposeAction({ kind: "calendar", args: evt }),
+            approvalToken: await proposeAction({ kind: "calendar", args: evt }),
           };
         } catch (calErr) {
           actionResult = {

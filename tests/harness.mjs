@@ -29,7 +29,7 @@ export function harness(options = {}) {
       if (options.modules?.[name]) return options.modules[name];
       if (name === "next/server") return { NextResponse: { json: Response.json } };
       if (name === "./env" || name === "@/lib/env") return { getServerEnv: () => ({ redisUrl: "https://redis.test", redisToken: "test", sessionSecret: "audit-test-secret-only-32-characters", geminiApiKey: "test" }), getBaseUrl: async () => "https://jarvis.test" };
-      if (name === "./identity" || name === "@/lib/identity") return { configuredOwner: () => "owner@test.invalid" };
+      if (name === "./identity" || name === "@/lib/identity") return { configuredOwner: () => "owner@test.invalid", businessStorageIdentity: () => "owner@test.invalid", isWorkspaceOwner: (email) => email?.toLowerCase() === "owner@test.invalid", isAccountAllowed: (email) => Boolean(email) };
       if (name === "./google-auth" || name === "@/lib/google-auth") return { readGoogleSession: async () => state.session, getValidGoogleAccessToken: async () => state.session ? { session: state.session, accessToken: "test" } : null, hasScope: (session, scope) => Boolean(session?.scopes?.includes(scope)) };
       if (name.startsWith("node:")) return require(name);
       let target;
@@ -37,7 +37,7 @@ export function harness(options = {}) {
       else if (name.startsWith(".")) target = path.posix.normalize(path.posix.join(path.posix.dirname(file), name)) + ".ts";
       if (target) return load(target);
       return require(name);
-    }, process: { env: { VERCEL: "1", NODE_ENV: "production", ...options.env }, cwd: () => "/not-used" }, fetch, Response, Request, ReadableStream, TextEncoder, TextDecoder, URL, Buffer, AbortSignal, Date: Clock, console, setTimeout, clearTimeout });
+    }, process: { env: { VERCEL: "1", NODE_ENV: "production", ...options.env }, cwd: () => "/not-used" }, fetch, Response, Request, ReadableStream, TextEncoder, TextDecoder, URL, URLSearchParams, Buffer, AbortSignal, Error, TypeError, SyntaxError, RangeError, ReferenceError, Date: Clock, console, setTimeout, clearTimeout });
     return entry.exports;
   }
   return { load, state };

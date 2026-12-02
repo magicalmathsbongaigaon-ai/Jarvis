@@ -96,7 +96,7 @@ export async function DELETE(req: NextRequest) {
     if (!memory) {
       return NextResponse.json({ error: "Memory not found." }, { status: 404 });
     }
-    return NextResponse.json({ approvalToken: proposeAction({ kind: "memory-delete", args: { id, content: memory.content } }) });
+    return NextResponse.json({ approvalToken: await proposeAction({ kind: "memory-delete", args: { id, content: memory.content } }) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to delete memory" },

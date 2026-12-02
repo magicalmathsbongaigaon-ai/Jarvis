@@ -87,7 +87,7 @@ export default function JarvisHomePage() {
     let cancelled = false;
     void fetch("/api/status", { cache: "no-store", signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw new Error("Status unavailable"); return r.json(); }).then(async (d: AppStatusResponse) => {
       if (cancelled) return;
-      setStatus(d); setStorageIdentity(d.ownerAllowed ? d.google.email : undefined);
+      setStatus(d); setStorageIdentity(d.ownerAllowed ? d.google.email : undefined, Boolean(d.isWorkspaceOwner));
       setMemories(d.ownerAllowed ? loadLocalMemories() : []); setMessages(d.ownerAllowed ? loadLocalChat() : []);
       if (d.ownerAllowed && d.hasServerMemoryStore) { try { const merged = await syncLocalMemories(); if (!cancelled) setMemories(merged); } catch {} }
     }).catch(() => { if (!cancelled) setStatusError(true); });
@@ -138,7 +138,7 @@ export default function JarvisHomePage() {
     useBrowserVoice: fastVoice,
     conversationEnabled,
     paused: !status?.ownerAllowed || !voicePrefsReady || meetingOpen || briefOpen || isThinking,
-    blockedReason: statusError ? "Cannot verify your connection. Check mobile internet and reload Jarvis." : !status ? "Checking your Google login. Try again in a moment." : !status.ownerAllowed ? "Connect your owner Google account in Workspace on this phone to enable voice." : !voicePrefsReady ? "Loading voice settings. Try again in a moment." : isThinking ? "Jarvis is processing your last command. Please wait for the reply." : "Close Meeting Mode or the morning brief to use the microphone.",
+    blockedReason: statusError ? "Cannot verify your connection. Check mobile internet and reload Jarvis." : !status ? "Checking your Google login. Try again in a moment." : !status.ownerAllowed ? "Sign in with Google in Workspace on this phone to enable voice." : !voicePrefsReady ? "Loading voice settings. Try again in a moment." : isThinking ? "Jarvis is processing your last command. Please wait for the reply." : "Close Meeting Mode or the morning brief to use the microphone.",
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
 
@@ -386,7 +386,7 @@ export default function JarvisHomePage() {
       <TopHudNav status={status} />
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pb-8 pt-4">
-        {status && !status.ownerAllowed && <div className="mb-4 rounded-xl border border-cyan-400/40 p-4 text-sm text-cyan-100">Your assistant is private. <Link href="/workspace" className="underline">Connect the owner Google account in Workspace</Link> to activate chat, voice and personal tools.</div>}
+        {status && !status.ownerAllowed && <div className="mb-4 rounded-xl border border-cyan-400/40 p-4 text-sm text-cyan-100">Your assistant is private. <Link href="/workspace" className="underline">Sign in with your Google account in Workspace</Link> to activate chat, voice and personal tools.</div>}
         <header className="mission-header mb-4 flex flex-wrap items-end justify-between gap-3 p-4 sm:p-7">
           <div><p className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-300">Personal intelligence / command centre</p>
             <h1 className="mt-2 text-2xl font-light tracking-[0.16em] text-sky-50 sm:text-4xl">J.A.R.V.I.S.</h1>

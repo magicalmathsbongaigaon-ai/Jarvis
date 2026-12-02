@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ proposal: eventData, approvalToken: proposeAction({ kind: "calendar", args: eventData }) });
+    return NextResponse.json({ proposal: eventData, approvalToken: await proposeAction({ kind: "calendar", args: eventData }) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Calendar create failed" },

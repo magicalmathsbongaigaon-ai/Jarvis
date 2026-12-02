@@ -137,6 +137,7 @@ export interface MeetingSummaryData {
 }
 
 export interface AppStatusResponse {
+  isWorkspaceOwner?: boolean;
   ownerAllowed?: boolean;
   hasGmailRead?: boolean;
   hasGeminiKey: boolean;

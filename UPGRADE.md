@@ -2,6 +2,10 @@
 
 Application source baseline: `Jarvis-main.zip`, 436,252 bytes, SHA-256 `986f7bdee75e2553daf3fdbbfe00b38ef9a78d30918f4ed9c03990d93f0da32a`. This upgrade starts from that archive. Earlier unfinished application changes were kept separately and were not imported. Existing Git metadata is retained so the normal `git push origin main` workflow works.
 
+## Latest: multiple accounts and Instagram
+
+See [INSTAGRAM_SETUP.md](INSTAGRAM_SETUP.md) for the current multi-account behavior, daily post approval flow, DM coverage and required production setup. Primary admin is now `psgamezonee@gmail.com`; each user connects their own accounts. Earlier notes below describe the original-source upgrade and remain applicable except for the former single-owner restriction.
+
 ## Included
 
 - Holographic sphere rendered with projected spherical circuitry, counter-rotating orbital arcs, particles, a luminous centre and scans. Electric Blue remains the default. All six original theme palettes are used without replacing the theme system.
@@ -9,7 +13,7 @@ Application source baseline: `Jarvis-main.zip`, 436,252 bytes, SHA-256 `986f7bde
 - Existing Gemini chat, NDJSON reply streaming, free device voice, optional ElevenLabs, morning briefs, meeting summaries, YouTube tools, web/app links, themes and PWA installation remain.
 - Read-only Gmail inbox search and thread summaries in Workspace, plus inbox context for natural-language email questions. Mail bodies are treated as untrusted data; this integration cannot send, delete or mark mail as read. No attachments are downloaded. Up to eight inbox messages are loaded per search and the latest ten messages per thread are summarized.
 - Calendar, YouTube replies, cloud reminders and cloud memory deletion use expiring encrypted proposals and explicit approval. Server-side receipts prevent replay and simultaneous duplicate execution. Uncertain external results are not silently retried.
-- Private single-owner API access. `JARVIS_OWNER_EMAIL` defaults to the project's existing Google account, `magicalmaths.bongaigaon@gmail.com`; set it explicitly if the owner changes. Quota-consuming routes allow 20 AI requests per minute. With Redis the quota is shared across server instances; without Redis it is a per-process fallback. Simple saved-link commands avoid AI quota checks.
+- Verified Google sign-in with isolated personal workspaces and optional invite-only access. `JARVIS_OWNER_EMAIL` defaults to `psgamezonee@gmail.com`. Quota-consuming routes allow 20 AI requests per minute per account plus a configurable shared daily interactive budget. With Redis the counters are shared across server instances; without Redis they are a per-process fallback. Simple saved-link commands avoid AI quota checks.
 - Account-scoped device caches, one-time migration of the owner's legacy device cache, cloud memory synchronization, compare-and-set writes, deletion tombstones, legacy v2 Redis migration (including double-encoded records), and explicit failure when a durable write cannot be confirmed. The old shared v1 Redis key is never migrated automatically.
 - Calendar day windows follow the requested timezone and DST rather than server-local midnight. YouTube draft IDs must match fetched comments; the original author/text are restored, and the parent comment is rechecked before posting.
 - Meeting microphone cleanup on navigation. Conversation follow-up windows can open after replies even when wake phrases are off. Speech still waits through short pauses before dispatching. Permission denial and background suspension are respected.

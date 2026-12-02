@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   ListTodo,
   Smartphone,
+  Megaphone,
 } from "lucide-react";
 import type { AppStatusResponse } from "@/lib/types";
 import { JarvisLogo } from "@/components/JarvisLogo";
@@ -23,6 +24,14 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
   const pathname = usePathname();
+  const [accountStatus, setAccountStatus] = useState<AppStatusResponse | null>(null);
+  const currentStatus = status === undefined ? accountStatus : status;
+  useEffect(() => {
+    if (status !== undefined) return;
+    let cancelled = false;
+    void fetch("/api/status", { cache: "no-store" }).then((r) => r.json()).then((value) => { if (!cancelled) setAccountStatus(value); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [status]);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [installHelp, setInstallHelp] = useState(false);
@@ -63,6 +72,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
     { href: "/memory", label: "Memory", icon: Brain },
     { href: "/tasks", label: "Tasks", icon: ListTodo },
     { href: "/device", label: "Device", icon: Smartphone },
+    { href: "/marketing", label: "Marketing", icon: Megaphone },
   ];
 
   return (
@@ -74,8 +84,8 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
             <div className="font-mono text-sm font-bold tracking-[0.24em] text-cyan-200 group-hover:text-white transition-colors">
               J.A.R.V.I.S.
             </div>
-            <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-sky-400/80">
-              Personal Neural Core
+            <div className="max-w-[220px] truncate text-[10px] font-mono tracking-[0.08em] text-sky-400/80">
+              {currentStatus?.google.email ? `${currentStatus.isWorkspaceOwner ? "Admin · " : ""}${currentStatus.google.email}` : "Personal Neural Core"}
             </div>
           </div>
         </Link>
@@ -103,6 +113,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
 
         <div className="flex items-center gap-2">
           <ThemePicker />
+          <Link href="/api/auth/google?mode=login&next=/" className="hud-control text-xs">{currentStatus?.google.connected ? "Switch account" : "Sign in"}</Link>
           {!installed && (
             <button
               onClick={handleInstall}
@@ -113,22 +124,22 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
             </button>
           )}
 
-          {status && (
+          {currentStatus && (
             <Link
               href="/workspace"
               className={`hidden sm:flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-mono transition-colors ${
-                status.google.connected
+                currentStatus.google.connected
                   ? "border-cyan-400/40 bg-cyan-500/10 text-cyan-200"
                   : "border-sky-500/25 bg-sky-950/40 text-sky-300/75 hover:border-sky-400/50"
               }`}
               title={
-                status.google.connected
-                  ? `Connected as ${status.google.email || "Google User"}`
+                currentStatus.google.connected
+                  ? `Connected as ${currentStatus.google.email || "Google User"}`
                   : "Connect Google OAuth"
               }
             >
               <ShieldCheck className="h-3 w-3" />
-              <span>{status.google.connected ? "GOOGLE OK" : "LINK GOOGLE"}</span>
+              <span>{currentStatus.google.connected ? "GOOGLE OK" : "LINK GOOGLE"}</span>
             </Link>
           )}
         </div>

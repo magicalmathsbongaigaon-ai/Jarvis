@@ -6,9 +6,10 @@ const MEMORIES_KEY = "jarvis_memories_v1";
 const WATCHLIST_KEY = "jarvis_watchlist_v1";
 const CHAT_KEY = "jarvis_chat_history_v1";
 let storageIdentity = "guest";
-export function setStorageIdentity(email?: string) { storageIdentity = email?.trim().toLowerCase() || "guest"; }
+let legacyMigrationAllowed = false;
+export function setStorageIdentity(email?: string, allowLegacyMigration = false) { storageIdentity = email?.trim().toLowerCase() || "guest"; legacyMigrationAllowed = allowLegacyMigration; }
 function scoped(key: string) { return `${key}:${encodeURIComponent(storageIdentity)}`; }
-function readScoped(key: string) { const existing = localStorage.getItem(scoped(key)); if (existing !== null || storageIdentity === "guest") return existing; const legacy = localStorage.getItem(key); if (legacy) { localStorage.setItem(scoped(key), legacy); localStorage.removeItem(key); } return legacy; }
+function readScoped(key: string) { const existing = localStorage.getItem(scoped(key)); if (existing !== null || storageIdentity === "guest" || !legacyMigrationAllowed) return existing; const legacy = localStorage.getItem(key); if (legacy) { localStorage.setItem(scoped(key), legacy); localStorage.removeItem(key); } return legacy; }
 export function loadDeletedMemoryIds(): string[] { try { const data = JSON.parse(localStorage.getItem(scoped("jarvis-deleted")) || "[]"); return Array.isArray(data) ? data.filter((id) => typeof id === "string") : []; } catch { return []; } }
 export function markMemoryDeleted(id: string) { try { localStorage.setItem(scoped("jarvis-deleted"), JSON.stringify([...new Set([...loadDeletedMemoryIds(), id])])); } catch {} }
 export async function syncLocalMemories() {

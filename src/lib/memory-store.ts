@@ -21,7 +21,7 @@ async function load(email: string) {
       let value: unknown = await redisCommand<string | null>(["GET", oldKey]);
       for (let i = 0; i < 2 && typeof value === "string"; i++) { try { value = JSON.parse(value); } catch { value = null; } }
       if (value && typeof value === "object") legacy = value as Partial<Store>;
-    } else { try { legacy = JSON.parse(await fs.readFile(path.join(process.cwd(), ".jarvis-data.json"), "utf8")); } catch {} }
+    } else if (email === configuredOwner()) { try { legacy = JSON.parse(await fs.readFile(path.join(process.cwd(), ".jarvis-data.json"), "utf8")); } catch {} }
     state = await atomicDocument("memory", initial, (current) => { if (!current.migrated) { current.memories = mergeMemories(current.memories, (legacy?.memories || []).filter(validMemory)); if (Array.isArray(legacy?.watchlist)) current.watchlist = legacy.watchlist; current.migrated = true; } return current; }, email);
   }
   return state;
@@ -43,6 +43,6 @@ export async function updateMemory(id: string, updates: { content?: string; cate
 }
 export async function deleteMemory(id: string) { const email = await owner(); await load(email); return atomicDocument("memory", initial, (state) => { state.deleted[id] = new Date().toISOString(); state.memories = state.memories.filter((m) => m.id !== id); return true; }, email); }
 export async function getWatchlist() { return (await load(await owner())).watchlist; }
-export async function backgroundMemory() { return load(configuredOwner()); }
+export async function backgroundMemory(email = configuredOwner()) { return load(email); }
 export async function saveWatchlist(items: WatchlistItem[]) { const email = await owner(); await load(email); const clean = items.slice(0, 30).filter((w) => w && typeof w.symbol === "string" && typeof w.name === "string").map((w) => ({ symbol: w.symbol.trim().toUpperCase().slice(0, 32), name: w.name.trim().slice(0, 120) })).filter((w) => w.symbol); return atomicDocument("memory", initial, (state) => { state.watchlist = clean; return clean; }, email); }
 export function mergeMemories(a: MemoryItem[], b: MemoryItem[] = []) { const byId = new Map<string, MemoryItem>(); for (const m of [...a, ...b].filter(validMemory)) { const previous = byId.get(m.id); if (!previous || m.updatedAt > previous.updatedAt) byId.set(m.id, m); } const byContent = new Map<string, MemoryItem>(); for (const m of [...byId.values()].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))) if (!byContent.has(m.content.trim().toLowerCase())) byContent.set(m.content.trim().toLowerCase(), m); return [...byContent.values()]; }

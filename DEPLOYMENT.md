@@ -1,3 +1,5 @@
+Current Instagram/multi-account setup: see [INSTAGRAM_SETUP.md](INSTAGRAM_SETUP.md). Set `JARVIS_OWNER_EMAIL=psgamezonee@gmail.com` in Vercel if an older override exists.
+
 # Deploy Jarvis
 
 **Current upgrade:** Read [UPGRADE.md](./UPGRADE.md) first. The current release adds owner-only APIs, independent production session encryption, Gmail read-only consent, cloud memory synchronization and mandatory action approvals. Redis is required for deployed action receipts and cross-device persistence. Tasks uses an opt-in 08:00 IST daily cron authenticated by `CRON_SECRET`. The notes below describe the original deployment baseline where they differ.

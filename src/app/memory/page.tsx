@@ -63,7 +63,7 @@ export default function MemoryPage() {
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/status").then((r) => r.json()).then(async (d: AppStatusResponse) => {
-      if (cancelled) return; setStatus(d); setStorageIdentity(d.ownerAllowed ? d.google.email : undefined);
+      if (cancelled) return; setStatus(d); setStorageIdentity(d.ownerAllowed ? d.google.email : undefined, Boolean(d.isWorkspaceOwner));
       if (!d.ownerAllowed) return;
       setMemories(loadLocalMemories()); setWatchlist(loadLocalWatchlist());
       if (d.hasServerMemoryStore) { try { const items = await syncLocalMemories(); if (!cancelled) setMemories(items); } catch { if (!cancelled) setSyncError("Cloud sync is unavailable. Device changes are kept locally and will retry when you reopen Memory."); } }

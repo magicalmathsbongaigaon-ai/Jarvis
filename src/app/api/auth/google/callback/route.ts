@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { safeReturnPath } from "@/lib/safe-return";
-import { configuredOwner } from "@/lib/identity";
+import { isAccountAllowed } from "@/lib/identity";
 import { NextRequest, NextResponse } from "next/server";
 import { getBaseUrl, getServerEnv } from "@/lib/env";
 import {
@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
     scope?: string;
   };
 
-  let profile: { email?: string; name?: string; picture?: string } = {};
+  let profile: { email?: string; email_verified?: boolean; name?: string; picture?: string } = {};
   try {
     const userRes = await fetch(
       "https://www.googleapis.com/oauth2/v3/userinfo",
@@ -92,7 +92,8 @@ export async function GET(req: NextRequest) {
     // Profile optional
   }
 
-  if (!profile.email || profile.email.toLowerCase() !== configuredOwner()) return NextResponse.redirect(new URL("/workspace?error=owner_account_required", baseUrl));
+  if (!profile.email || profile.email_verified !== true) return NextResponse.redirect(new URL("/workspace?error=verified_google_account_required", baseUrl));
+  if (!isAccountAllowed(profile.email)) return NextResponse.redirect(new URL("/workspace?error=account_not_allowed", baseUrl));
   const existing = await readGoogleSession();
   const sameAccount = Boolean(profile.email && profile.email === existing?.email);
   await writeGoogleSessionCookie({

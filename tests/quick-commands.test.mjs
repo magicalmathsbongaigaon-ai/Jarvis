@@ -56,7 +56,8 @@ test("chat endpoint works for saved websites and standard links even when Gemini
       if (name === "@/lib/google-auth") return { getValidGoogleAccessToken: async () => { authCalls++; throw new Error("Offline"); } };
       if (name === "@/lib/google-apis") return {};
       if (name === "@/lib/memory-store") return { getAllMemories: async () => memories, mergeMemories: (a, b) => [...a, ...b], addMemoriesBatch: async () => [] };
-      throw new Error("Unexpected import " + name);
+      if (name === "@/lib/instagram" || name === "@/lib/marketing") return {};
+        throw new Error("Unexpected import " + name);
     },
   });
   for (const message of ["open my website", "open YouTube app", "open https://example.com/"]) {
