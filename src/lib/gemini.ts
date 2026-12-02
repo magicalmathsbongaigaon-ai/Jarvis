@@ -21,7 +21,13 @@ function getGeminiClient(): GoogleGenAI {
       "GEMINI_API_KEY is not configured. Add it to .env.local or Vercel environment variables."
     );
   }
-  return new GoogleGenAI({ apiKey: geminiApiKey });
+  return new GoogleGenAI({
+    apiKey: geminiApiKey,
+    httpOptions: { timeout: 20_000, retryOptions: {
+      attempts: 3, initialDelay: 0.6, maxDelay: 2, expBase: 2, jitter: 0.3,
+      httpStatusCodes: [408, 500, 502, 503, 504],
+    } },
+  });
 }
 
 async function generateWithFallback(

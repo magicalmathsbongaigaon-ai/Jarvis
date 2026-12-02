@@ -38,3 +38,7 @@ The header Theme picker offers Electric Blue, Nebula (violet/pink), Matrix (emer
 Use Node.js 24 LTS, then run `npm ci`, `npm test`, `npm run lint`, and `npm run build`.
 
 Chat clients send `Accept: application/x-ndjson` to receive a reply event before metadata and memory persistence finish. Legacy JSON clients remain supported. No live latency percentage is guaranteed; model load, connection speed and TTS service latency still affect response time.
+
+Simple commands such as `open YouTube`, `open https://example.com` and `open my website` resolve without Gemini. A personal website must be saved in the device's memories or the configured server store. Say/type `My website is https://your-domain.com` to save it without an AI request. Missing or ambiguous personal links prompt for the address instead of guessing. Complex multi-step requests still use Gemini.
+
+Gemini requests use at most three SDK attempts with exponential backoff and jitter for transient errors (408/500/502/503/504). Permission errors and quota errors are not retried. If the model remains unavailable, chat returns a concise message rather than nested provider JSON. A temporary model outage does not block saved-link commands.

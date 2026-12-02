@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runJarvisChat } from "@/lib/gemini";
+import { resolveQuickCommand } from "@/lib/quick-commands";
+import { providerFailure } from "@/lib/provider-errors";
 import {
   createGoogleCalendarEvent,
   fetchTodayCalendarEvents,
@@ -28,6 +30,14 @@ interface ChatBody {
 async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
 
     const message = body.message!.trim();
+    const clientMemories = Array.isArray(body.memories) ? body.memories : [];
+    const finishQuick = async (quick: NonNullable<ReturnType<typeof resolveQuickCommand>>) => {
+      onReply?.(quick.reply);
+      const savedMemories = await addMemoriesBatch(quick.newMemories.map((memory) => ({ ...memory, source: "manual" as const }))).catch(() => []);
+      return { reply: quick.reply, actionResult: quick.actionResult, extractedMemories: quick.newMemories, savedMemories };
+    };
+    const directCommand = resolveQuickCommand(message, clientMemories);
+    if (directCommand && !directCommand.needsServerMemories) return finishQuick(directCommand);
 
     const timezone = body.timezone || "Asia/Kolkata";
     const clientNowIso = body.clientNowIso || new Date().toISOString();
@@ -38,13 +48,15 @@ async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
     // Refresh OAuth only for requests that actually use Google, in parallel
     // with loading memories. Ordinary conversation needs neither wait.
     const [serverMemories, googleAuth] = await Promise.all([
-      getAllMemories(),
+      getAllMemories().catch(() => clientMemories),
       needsCalendar || needsYouTube ? getValidGoogleAccessToken() : Promise.resolve(null),
     ]);
     const combinedMemories = mergeMemories(
       serverMemories,
-      Array.isArray(body.memories) ? body.memories : []
+      clientMemories
     );
+    const savedCommand = resolveQuickCommand(message, combinedMemories);
+    if (savedCommand) return finishQuick(savedCommand);
 
     // Lightly enrich with live Google data if user is connected & mentions schedule or YouTube
     let calendarEvents = undefined;
@@ -241,7 +253,8 @@ export async function POST(req: NextRequest) {
           });
           emit({ type: "complete", data });
         } catch (err) {
-          emit({ type: "error", error: err instanceof Error ? err.message : "Chat error" });
+          const failure = providerFailure(err);
+          emit({ type: "error", error: failure.message, retryable: failure.retryable });
         } finally {
           if (!cancelled) controller.close();
         }
@@ -256,7 +269,7 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Chat error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const failure = providerFailure(err);
+    return NextResponse.json({ error: failure.message, retryable: failure.retryable }, { status: failure.status });
   }
 }
