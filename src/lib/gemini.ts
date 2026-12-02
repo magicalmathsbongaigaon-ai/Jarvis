@@ -1,0 +1,525 @@
+import { GoogleGenAI, Type } from "@google/genai";
+import { getServerEnv } from "./env";
+import type {
+  CalendarEventItem,
+  ChatMessage,
+  MemoryCategory,
+  MemoryItem,
+  WatchlistItem,
+  YouTubeChannelStats,
+  YouTubeCommentItem,
+  YouTubeVideoItem,
+} from "./types";
+
+const DEFAULT_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+
+function getGeminiClient(): GoogleGenAI {
+  const { geminiApiKey } = getServerEnv();
+  if (!geminiApiKey) {
+    throw new Error(
+      "GEMINI_API_KEY is not configured. Add it to .env.local or Vercel environment variables."
+    );
+  }
+  return new GoogleGenAI({ apiKey: geminiApiKey });
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI["models"]["generateContent"]>[0]
+) {
+  try {
+    return await ai.models.generateContent(params);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      params.model !== "gemini-3.5-flash-lite" &&
+      (msg.includes("404") || msg.includes("NOT_FOUND") || msg.includes("no longer available"))
+    ) {
+      return await ai.models.generateContent({
+        ...params,
+        model: "gemini-3.5-flash-lite",
+      });
+    }
+    throw err;
+  }
+}
+
+export function selectRelevantMemories(
+  memories: MemoryItem[],
+  query: string,
+  limit = 18
+): MemoryItem[] {
+  if (!memories.length) return [];
+  const terms = query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 2);
+
+  const scored = memories.map((m) => {
+    const lower = m.content.toLowerCase();
+    let score = 0;
+    if (m.category === "profile" || m.category === "goal") score += 3;
+    if (m.category === "preference" || m.category === "task") score += 2;
+    for (const term of terms) {
+      if (lower.includes(term)) score += 4;
+    }
+    const ageHours = Math.max(
+      1,
+      (Date.now() - new Date(m.updatedAt).getTime()) / 3_600_000
+    );
+    score += Math.max(0, 2 - Math.log10(ageHours));
+    return { memory: m, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((s) => s.memory);
+}
+
+export interface JarvisChatOutput {
+  reply: string;
+  newMemories: Array<{ content: string; category: MemoryCategory }>;
+  calendarAction?: {
+    shouldCreate: boolean;
+    title: string;
+    startIso: string;
+    endIso: string;
+    description?: string;
+  };
+  triggerMorningBrief?: boolean;
+  youtubeHint?: boolean;
+  openUrl?: {
+    shouldOpen: boolean;
+    url: string;
+    label: string;
+  };
+}
+
+export async function runJarvisChat(params: {
+  message: string;
+  history: Pick<ChatMessage, "role" | "content">[];
+  memories: MemoryItem[];
+  clientNowIso: string;
+  timezone: string;
+  calendarEvents?: CalendarEventItem[];
+  youtubeChannel?: YouTubeChannelStats | null;
+}): Promise<JarvisChatOutput> {
+  const ai = getGeminiClient();
+  const relevantMemories = selectRelevantMemories(params.memories, params.message);
+
+  const memoryBlock = relevantMemories.length
+    ? relevantMemories
+        .map((m) => `- [${m.category}] ${m.content}`)
+        .join("\n")
+    : "No saved memories yet.";
+
+  const liveContextParts: string[] = [];
+  if (params.calendarEvents?.length) {
+    liveContextParts.push(
+      `Today's Google Calendar events:\n${params.calendarEvents
+        .map((e) => `- ${e.summary} (${e.start} to ${e.end})`)
+        .join("\n")}`
+    );
+  }
+  if (params.youtubeChannel) {
+    liveContextParts.push(
+      `Boss's YouTube channel "${params.youtubeChannel.title}": ${params.youtubeChannel.subscriberCount} subscribers, ${params.youtubeChannel.viewCount} views, ${params.youtubeChannel.videoCount} videos.`
+    );
+  }
+
+  const systemInstruction = `You are J.A.R.V.I.S., Boss's personal AI assistant.
+Personality:
+- Confident, sharp, intelligent, slightly dramatic in a loyal high-tech butler/AI way.
+- Short, punchy replies (1 to 3 sentences by default, built to sound great when spoken aloud). Only go longer if Boss explicitly asks for details or lists.
+- Always address the user as "Boss".
+- Language mirror: If Boss writes or speaks in Hinglish (Hindi words in English script or Hindi+English mix, like "kal 4 baje meeting set karo", "kya haal hai"), reply naturally in crisp, cool Hinglish while keeping the Jarvis personality. Otherwise reply in sharp English.
+
+Current local time for Boss: ${params.clientNowIso}
+Boss's timezone: ${params.timezone}
+
+Relevant memories about Boss:
+${memoryBlock}
+
+${liveContextParts.length ? `Live Google Context:\n${liveContextParts.join("\n\n")}` : ""}
+
+Rules:
+1. Extract any NEW durable personal facts from Boss's latest message into "newMemories" (name, goals, preferences, people, tasks, important facts). Do NOT duplicate facts already in memories, and do NOT save fleeting greetings or generic questions.
+2. If Boss asks to schedule/set/create a calendar event or meeting (e.g. "meeting kal 4 baje set karo", "schedule call with Raj tomorrow at 11am"), set calendarAction.shouldCreate = true and compute exact ISO 8601 timestamps WITH timezone offset (or Z) for startIso and endIso (default 30 or 60 mins duration if unspecified) based on Boss's local time and timezone (${params.timezone}).
+3. If Boss asks for their morning brief / market brief / pre-market update, set triggerMorningBrief = true.
+4. If Boss asks about their OWN YouTube channel stats, comments, or video ideas, set youtubeHint = true.
+5. If Boss asks to open or launch a website, web app, or search on a site (e.g. "open YouTube", "YouTube kholo", "open Gmail", "open Google", "search YouTube for AI news"), set openUrl = { shouldOpen: true, url: "<valid https:// URL>", label: "<short label>" }. Never say you are opening a site unless openUrl.shouldOpen = true. Note: since Jarvis is a web app, you can open websites/URLs in the browser, and if Boss asks to open a local desktop-only OS app that has no web URL, tell Boss honestly that web apps can only launch browser URLs.`;
+
+  const recentHistory = params.history.slice(-10).map((h) => ({
+    role: h.role === "assistant" ? "model" : "user",
+    parts: [{ text: h.content }],
+  }));
+
+  const response = await generateWithFallback(ai, {
+    model: DEFAULT_MODEL,
+    contents: [
+      ...recentHistory,
+      { role: "user", parts: [{ text: params.message }] },
+    ],
+    config: {
+      systemInstruction,
+      temperature: 0.7,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          reply: { type: Type.STRING },
+          newMemories: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                content: { type: Type.STRING },
+                category: {
+                  type: Type.STRING,
+                  enum: [
+                    "profile",
+                    "goal",
+                    "preference",
+                    "person",
+                    "task",
+                    "meeting",
+                    "fact",
+                  ],
+                },
+              },
+              required: ["content", "category"],
+            },
+          },
+          calendarAction: {
+            type: Type.OBJECT,
+            properties: {
+              shouldCreate: { type: Type.BOOLEAN },
+              title: { type: Type.STRING },
+              startIso: { type: Type.STRING },
+              endIso: { type: Type.STRING },
+              description: { type: Type.STRING },
+            },
+            required: ["shouldCreate", "title", "startIso", "endIso"],
+          },
+          triggerMorningBrief: { type: Type.BOOLEAN },
+          youtubeHint: { type: Type.BOOLEAN },
+          openUrl: {
+            type: Type.OBJECT,
+            properties: {
+              shouldOpen: { type: Type.BOOLEAN },
+              url: { type: Type.STRING },
+              label: { type: Type.STRING },
+            },
+            required: ["shouldOpen", "url", "label"],
+          },
+        },
+        required: ["reply", "newMemories"],
+      },
+    },
+  });
+
+  const text = response.text || "{}";
+  try {
+    const parsed = JSON.parse(text) as JarvisChatOutput;
+    return {
+      reply: parsed.reply || "Online and ready, Boss.",
+      newMemories: Array.isArray(parsed.newMemories) ? parsed.newMemories : [],
+      calendarAction: parsed.calendarAction?.shouldCreate
+        ? parsed.calendarAction
+        : undefined,
+      triggerMorningBrief: Boolean(parsed.triggerMorningBrief),
+      youtubeHint: Boolean(parsed.youtubeHint),
+      openUrl:
+        parsed.openUrl?.shouldOpen && parsed.openUrl?.url
+          ? parsed.openUrl
+          : undefined,
+    };
+  } catch {
+    return {
+      reply: text || "Systems nominal, Boss. Say that again?",
+      newMemories: [],
+    };
+  }
+}
+
+export async function summarizeMeetingTranscript(params: {
+  transcript: string;
+  memories: MemoryItem[];
+  clientNowIso: string;
+}) {
+  const ai = getGeminiClient();
+  const context = selectRelevantMemories(params.memories, params.transcript, 8)
+    .map((m) => `- ${m.content}`)
+    .join("\n");
+
+  const response = await generateWithFallback(ai, {
+    model: DEFAULT_MODEL,
+    contents: `Date: ${params.clientNowIso}
+Boss context:
+${context || "None"}
+
+Meeting transcript:
+"""
+${params.transcript}
+"""`,
+    config: {
+      systemInstruction: `You are J.A.R.V.I.S. Analyze Boss's meeting transcript and produce a crisp, executive summary with clear action items. Return JSON only.`,
+      temperature: 0.3,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          keyPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+          actionItems: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                task: { type: Type.STRING },
+                owner: { type: Type.STRING },
+                due: { type: Type.STRING },
+              },
+              required: ["task"],
+            },
+          },
+          spokenRecap: {
+            type: Type.STRING,
+            description:
+              "2 sentence Jarvis voice recap addressed to Boss summarizing the meeting and top action item.",
+          },
+        },
+        required: ["title", "summary", "keyPoints", "actionItems", "spokenRecap"],
+      },
+    },
+  });
+
+  return JSON.parse(response.text || "{}") as {
+    title: string;
+    summary: string;
+    keyPoints: string[];
+    actionItems: Array<{ task: string; owner?: string; due?: string }>;
+    spokenRecap: string;
+  };
+}
+
+export async function generateYouTubeInsights(params: {
+  channel: YouTubeChannelStats;
+  videos: YouTubeVideoItem[];
+  comments: YouTubeCommentItem[];
+  memories: MemoryItem[];
+}) {
+  const ai = getGeminiClient();
+  const context = params.memories
+    .slice(0, 10)
+    .map((m) => `- ${m.content}`)
+    .join("\n");
+
+  const response = await generateWithFallback(ai, {
+    model: DEFAULT_MODEL,
+    contents: `Channel: ${params.channel.title} (${params.channel.subscriberCount} subs, ${params.channel.viewCount} views)
+Boss Context:
+${context || "Creator channel"}
+
+Latest Videos:
+${params.videos
+  .slice(0, 6)
+  .map(
+    (v) =>
+      `- "${v.title}" (${v.viewCount} views, ${v.likeCount} likes, ${v.commentCount} comments)`
+  )
+  .join("\n")}
+
+Top Comments:
+${params.comments
+  .slice(0, 8)
+  .map(
+    (c) =>
+      `- [id:${c.id}] on "${c.videoTitle}" by ${c.authorName}: "${c.text}"`
+  )
+  .join("\n")}`,
+    config: {
+      systemInstruction: `You are J.A.R.V.I.S. helping Boss grow their YouTube channel.
+1. Suggest 4 sharp video ideas with high-CTR titles and a 1-line hook based on recent performance.
+2. Draft warm, engaging, authentic comment replies for each of the provided top comments (Boss will review and approve each before anything is posted). Match the comment's language (English or Hinglish).`,
+      temperature: 0.7,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          videoIdeas: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                hook: { type: Type.STRING },
+                angle: { type: Type.STRING },
+              },
+              required: ["title", "hook", "angle"],
+            },
+          },
+          commentDrafts: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                commentId: { type: Type.STRING },
+                videoTitle: { type: Type.STRING },
+                originalAuthor: { type: Type.STRING },
+                originalComment: { type: Type.STRING },
+                draftReply: { type: Type.STRING },
+              },
+              required: [
+                "commentId",
+                "videoTitle",
+                "originalAuthor",
+                "originalComment",
+                "draftReply",
+              ],
+            },
+          },
+        },
+        required: ["videoIdeas", "commentDrafts"],
+      },
+    },
+  });
+
+  return JSON.parse(response.text || "{}") as {
+    videoIdeas: Array<{ title: string; hook: string; angle: string }>;
+    commentDrafts: Array<{
+      commentId: string;
+      videoTitle: string;
+      originalAuthor: string;
+      originalComment: string;
+      draftReply: string;
+    }>;
+  };
+}
+
+export async function generateGroundedMorningBrief(params: {
+  watchlist: WatchlistItem[];
+  events: CalendarEventItem[];
+  channel: YouTubeChannelStats | null;
+  memories: MemoryItem[];
+  clientNowIso: string;
+  timezone: string;
+}) {
+  const ai = getGeminiClient();
+  const tickers = params.watchlist.map((w) => `${w.symbol} (${w.name})`).join(", ");
+  const calendarText = params.events.length
+    ? params.events.map((e) => `- ${e.summary} at ${e.start}`).join("\n")
+    : "No meetings on Google Calendar today (or Google not connected).";
+  const ytText = params.channel
+    ? `${params.channel.title}: ${params.channel.subscriberCount} subscribers, ${params.channel.viewCount} total views, ${params.channel.videoCount} videos.`
+    : "YouTube not connected.";
+
+  const memoryHints = params.memories
+    .filter((m) => m.category === "goal" || m.category === "task" || m.category === "profile")
+    .slice(0, 6)
+    .map((m) => `- ${m.content}`)
+    .join("\n");
+
+  const prompt = `Current time: ${params.clientNowIso} (${params.timezone})
+Prepare Boss's Morning Brief before market opens.
+
+Today's Calendar:
+${calendarText}
+
+YouTube Channel Numbers:
+${ytText}
+
+Boss's Watchlist Stocks:
+${tickers || "NIFTY 50, RELIANCE.NS, TCS.NS, NVDA"}
+
+Relevant Goals/Tasks:
+${memoryHints || "None"}
+
+Use Google Search to check the latest market news, pre-market cues, and key headlines for the watchlist stocks above.
+Format the response using EXACTLY these section headers so the UI can parse them cleanly:
+### GREETING
+(1 energetic Jarvis sentence calling Boss)
+### CALENDAR
+(2-4 lines summarizing today's schedule)
+### YOUTUBE
+(1-2 lines on YouTube numbers & momentum)
+### MARKET
+(Crisp bullet points on the watchlist stocks and broader market cues with latest verified news. End this section with the exact line: "General info, not investment advice.")
+### SPOKEN_SCRIPT
+(A concise 4-6 sentence spoken briefing for ElevenLabs TTS covering schedule, YouTube, watchlist highlights, and ending with "General info, not investment advice.")`;
+
+  let response;
+  let usedSearchFallback = false;
+  try {
+    response = await generateWithFallback(ai, {
+      model: DEFAULT_MODEL,
+      contents: prompt,
+      config: {
+        tools: [{ googleSearch: {} }],
+        temperature: 0.4,
+        systemInstruction:
+          "You are J.A.R.V.I.S. delivering Boss's high-signal pre-market morning briefing. Always stay factual based on grounded search results and always include 'General info, not investment advice'.",
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
+      usedSearchFallback = true;
+      response = await generateWithFallback(ai, {
+        model: DEFAULT_MODEL,
+        contents: `${prompt}\n\nNote: Live Google Search quota is currently rate-limited, so summarize Boss's calendar, YouTube numbers, and general watchlist focus areas without inventing today's live stock prices.`,
+        config: {
+          temperature: 0.4,
+          systemInstruction:
+            "You are J.A.R.V.I.S. delivering Boss's morning briefing. Do not fabricate live stock prices when search is unavailable, and always include 'General info, not investment advice'.",
+        },
+      });
+    } else {
+      throw err;
+    }
+  }
+
+  const rawText = response.text || "";
+  const extractSection = (header: string) => {
+    const regex = new RegExp(
+      `###\\s*${header}\\s*\\n([\\s\\S]*?)(?=\\n###\\s*[A-Z_]+|$)`,
+      "i"
+    );
+    const match = rawText.match(regex);
+    return match ? match[1].trim() : "";
+  };
+
+  const chunks =
+    response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+  const sources = chunks
+    .map((c) => c.web)
+    .filter((w): w is { uri: string; title?: string } => Boolean(w?.uri))
+    .map((w) => ({ title: w.title || w.uri, uri: w.uri }))
+    .filter(
+      (item, idx, arr) => arr.findIndex((x) => x.uri === item.uri) === idx
+    )
+    .slice(0, 8);
+
+  const disclaimer = "General info, not investment advice";
+  const rawMarketBrief = extractSection("MARKET") || rawText;
+  const marketBrief = usedSearchFallback
+    ? `${rawMarketBrief}\n\n(Note: Google Search grounding hit API rate/quota limit, so live market headlines were omitted.)`
+    : rawMarketBrief;
+  const spokenScript =
+    extractSection("SPOKEN_SCRIPT") ||
+    `Good morning Boss. Your calendar and YouTube telemetry are loaded, and your watchlist brief is ready. ${disclaimer}.`;
+
+  return {
+    greeting: extractSection("GREETING") || "Good morning, Boss. Systems are online.",
+    calendarSummary: extractSection("CALENDAR") || calendarText,
+    youtubeSummary: extractSection("YOUTUBE") || ytText,
+    marketBrief: marketBrief.includes(disclaimer)
+      ? marketBrief
+      : `${marketBrief}\n\n${disclaimer}.`,
+    spokenScript: spokenScript.includes(disclaimer)
+      ? spokenScript
+      : `${spokenScript} ${disclaimer}.`,
+    disclaimer,
+    sources,
+  };
+}

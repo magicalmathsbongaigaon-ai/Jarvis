@@ -1,0 +1,112 @@
+import { cookies } from "next/headers";
+import { NextRequest, NextResponse } from "next/server";
+import { getBaseUrl, getServerEnv } from "@/lib/env";
+import {
+  getGoogleRedirectUri,
+  GOOGLE_OAUTH_STATE_COOKIE,
+  readGoogleSession,
+  writeGoogleSessionCookie,
+} from "@/lib/google-auth";
+
+export async function GET(req: NextRequest) {
+  const baseUrl = await getBaseUrl(req);
+  const code = req.nextUrl.searchParams.get("code");
+  const stateParam = req.nextUrl.searchParams.get("state");
+  const oauthError = req.nextUrl.searchParams.get("error");
+
+  if (oauthError) {
+    return NextResponse.redirect(
+      new URL(`/workspace?error=${encodeURIComponent(oauthError)}`, baseUrl)
+    );
+  }
+
+  if (!code || !stateParam) {
+    return NextResponse.redirect(
+      new URL("/workspace?error=missing_oauth_code", baseUrl)
+    );
+  }
+
+  let parsedState: { nonce?: string; returnTo?: string } = {};
+  try {
+    parsedState = JSON.parse(
+      Buffer.from(stateParam, "base64url").toString("utf8")
+    );
+  } catch {
+    return NextResponse.redirect(
+      new URL("/workspace?error=invalid_oauth_state", baseUrl)
+    );
+  }
+
+  const cookieStore = await cookies();
+  const expectedNonce = cookieStore.get(GOOGLE_OAUTH_STATE_COOKIE)?.value;
+  cookieStore.delete(GOOGLE_OAUTH_STATE_COOKIE);
+
+  if (!expectedNonce || expectedNonce !== parsedState.nonce) {
+    return NextResponse.redirect(
+      new URL("/workspace?error=oauth_state_mismatch", baseUrl)
+    );
+  }
+
+  const { googleClientId, googleClientSecret } = getServerEnv();
+  const redirectUri = await getGoogleRedirectUri(req);
+
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: googleClientId,
+      client_secret: googleClientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    return NextResponse.redirect(
+      new URL("/workspace?error=token_exchange_failed", baseUrl)
+    );
+  }
+
+  const tokenData = (await tokenRes.json()) as {
+    access_token: string;
+    refresh_token?: string;
+    expires_in: number;
+    scope?: string;
+  };
+
+  let profile: { email?: string; name?: string; picture?: string } = {};
+  try {
+    const userRes = await fetch(
+      "https://www.googleapis.com/oauth2/v3/userinfo",
+      {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      }
+    );
+    if (userRes.ok) {
+      profile = (await userRes.json()) as typeof profile;
+    }
+  } catch {
+    // Profile optional
+  }
+
+  const existing = await readGoogleSession();
+  await writeGoogleSessionCookie({
+    accessToken: tokenData.access_token,
+    refreshToken: tokenData.refresh_token || existing?.refreshToken,
+    expiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000,
+    scopes: tokenData.scope
+      ? tokenData.scope.split(" ")
+      : existing?.scopes || [],
+    email: profile.email || existing?.email,
+    name: profile.name || existing?.name,
+    picture: profile.picture || existing?.picture,
+  });
+
+  const safeReturnTo =
+    parsedState.returnTo && parsedState.returnTo.startsWith("/")
+      ? parsedState.returnTo
+      : "/workspace";
+
+  return NextResponse.redirect(new URL(`${safeReturnTo}?connected=1`, baseUrl));
+}

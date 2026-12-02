@@ -1,0 +1,647 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  CalendarCheck,
+  Ear,
+  Mic,
+  MicOff,
+  NotebookPen,
+  Send,
+  Sparkles,
+  Square,
+  Sunrise,
+  Trash2,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { JarvisCore, type CoreState } from "@/components/JarvisCore";
+import { MeetingModeModal } from "@/components/MeetingModeModal";
+import { MorningBriefModal } from "@/components/MorningBriefModal";
+import { TopHudNav } from "@/components/TopHudNav";
+import { useVoiceEngine } from "@/hooks/useVoiceEngine";
+import {
+  loadLocalChat,
+  loadLocalMemories,
+  loadLocalWatchlist,
+  mergeClientMemories,
+  saveLocalChat,
+  saveLocalMemories,
+} from "@/lib/client-storage";
+import type {
+  AppStatusResponse,
+  ChatActionResult,
+  ChatMessage,
+  MemoryCategory,
+  MemoryItem,
+  MorningBriefData,
+} from "@/lib/types";
+
+export default function JarvisHomePage() {
+  const [status, setStatus] = useState<AppStatusResponse | null>(null);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [inputText, setInputText] = useState("");
+  const [isThinking, setIsThinking] = useState(false);
+
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [speechLang, setSpeechLang] = useState("en-IN");
+
+  // Morning Brief modal state
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [briefError, setBriefError] = useState<string | null>(null);
+  const [briefData, setBriefData] = useState<MorningBriefData | null>(null);
+
+  // Meeting Mode modal state
+  const [meetingOpen, setMeetingOpen] = useState(false);
+
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Hydrate memories, chat history & backend status
+  useEffect(() => {
+    const localMem = loadLocalMemories();
+    const localChat = loadLocalChat();
+    queueMicrotask(() => {
+      setMemories(localMem);
+      setMessages(localChat);
+    });
+
+    fetch("/api/status")
+      .then((r) => r.json())
+      .then((d: AppStatusResponse) => setStatus(d))
+      .catch(() => {});
+
+    fetch("/api/memories")
+      .then((r) => r.json())
+      .then((d: { memories?: MemoryItem[] }) => {
+        if (Array.isArray(d.memories)) {
+          const merged = mergeClientMemories(d.memories, localMem);
+          setMemories(merged);
+          saveLocalMemories(merged);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isThinking]);
+
+  const sendMessageRef = useRef<(text: string) => void>(() => {});
+
+  const {
+    speechSupported,
+    isListening,
+    isSpeaking,
+    interimTranscript,
+    audioLevel,
+    voiceError,
+    startDirectListening,
+    stopSpeaking,
+    speak,
+  } = useVoiceEngine({
+    lang: speechLang,
+    wakeWordEnabled,
+    paused: meetingOpen,
+    onCommand: (transcript) => sendMessageRef.current(transcript),
+  });
+
+  const handleOpenMorningBrief = useCallback(async () => {
+    setBriefOpen(true);
+    setBriefLoading(true);
+    setBriefError(null);
+    try {
+      const watchlist = loadLocalWatchlist();
+      const timezone =
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+      const res = await fetch("/api/morning-brief", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          memories,
+          watchlist,
+          clientNowIso: new Date().toISOString(),
+          timezone,
+        }),
+      });
+      const data = (await res.json()) as MorningBriefData & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to generate morning brief");
+      }
+      setBriefData(data);
+      if (autoSpeak && data.spokenScript) {
+        void speak(data.spokenScript);
+      }
+    } catch (err) {
+      setBriefError(
+        err instanceof Error ? err.message : "Morning Brief failed"
+      );
+    } finally {
+      setBriefLoading(false);
+    }
+  }, [autoSpeak, memories, speak]);
+
+  const sendMessage = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text || isThinking) return;
+
+      const userMsg: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: text,
+        timestamp: new Date().toISOString(),
+      };
+
+      const nextMessages = [...messages, userMsg];
+      setMessages(nextMessages);
+      saveLocalChat(nextMessages);
+      setInputText("");
+      setIsThinking(true);
+
+      try {
+        const timezone =
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: text,
+            history: nextMessages.slice(-10).map((m) => ({
+              role: m.role,
+              content: m.content,
+            })),
+            memories,
+            clientNowIso: new Date().toISOString(),
+            timezone,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          reply?: string;
+          savedMemories?: MemoryItem[];
+          extractedMemories?: Array<{
+            content: string;
+            category: MemoryCategory;
+          }>;
+          actionResult?: ChatActionResult | null;
+          error?: string;
+        };
+
+        if (!res.ok) {
+          throw new Error(data.error || "Jarvis neural core failed to respond.");
+        }
+
+        // Merge newly saved memories into client state & localStorage
+        let savedLabels: string[] = [];
+        if (data.savedMemories?.length) {
+          const merged = mergeClientMemories(data.savedMemories, memories);
+          setMemories(merged);
+          saveLocalMemories(merged);
+          savedLabels = data.savedMemories.map((m) => m.content);
+        } else if (data.extractedMemories?.length) {
+          const now = new Date().toISOString();
+          const fallbackItems: MemoryItem[] = data.extractedMemories.map((m) => ({
+            id: crypto.randomUUID(),
+            content: m.content,
+            category: m.category,
+            source: "auto",
+            createdAt: now,
+            updatedAt: now,
+          }));
+          const merged = mergeClientMemories(fallbackItems, memories);
+          setMemories(merged);
+          saveLocalMemories(merged);
+          savedLabels = fallbackItems.map((m) => m.content);
+        }
+
+        let finalAction = data.actionResult || null;
+        if (finalAction?.type === "open_url" && finalAction.url) {
+          const opened = window.open(
+            finalAction.url,
+            "_blank",
+            "noopener,noreferrer"
+          );
+          if (!opened) {
+            finalAction = {
+              ...finalAction,
+              message: `Browser blocked auto-popup — tap Open ${
+                finalAction.label || "Link"
+              } below, Boss.`,
+            };
+          }
+        }
+
+        const assistantMsg: ChatMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: data.reply || "Ready, Boss.",
+          timestamp: new Date().toISOString(),
+          memoriesSaved: savedLabels.length ? savedLabels : undefined,
+          actionResult: finalAction,
+        };
+
+        const finalMessages = [...nextMessages, assistantMsg];
+        setMessages(finalMessages);
+        saveLocalChat(finalMessages);
+
+        if (autoSpeak && assistantMsg.content) {
+          void speak(assistantMsg.content);
+        }
+
+        if (data.actionResult?.type === "open_morning_brief") {
+          void handleOpenMorningBrief();
+        }
+      } catch (err) {
+        const errMsg: ChatMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content:
+            err instanceof Error
+              ? `System alert, Boss: ${err.message}`
+              : "System alert, Boss: Connection interrupted.",
+          timestamp: new Date().toISOString(),
+        };
+        const finalMessages = [...nextMessages, errMsg];
+        setMessages(finalMessages);
+        saveLocalChat(finalMessages);
+      } finally {
+        setIsThinking(false);
+      }
+    },
+    [
+      autoSpeak,
+      handleOpenMorningBrief,
+      isThinking,
+      memories,
+      messages,
+      speak,
+    ]
+  );
+
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  }, [sendMessage]);
+
+  const coreState: CoreState = useMemo(() => {
+    if (isSpeaking) return "speaking";
+    if (isThinking) return "thinking";
+    if (isListening) return "listening";
+    if (wakeWordEnabled) return "armed";
+    return "idle";
+  }, [isListening, isSpeaking, isThinking, wakeWordEnabled]);
+
+  const handleClearChat = () => {
+    setMessages([]);
+    saveLocalChat([]);
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <TopHudNav status={status} />
+
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 pb-8 pt-4">
+        {/* Missing Key Notice (only shown if keys aren't configured yet) */}
+        {status && (!status.hasGeminiKey || !status.hasElevenLabs) && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/35 bg-sky-950/50 px-3.5 py-2.5 text-xs text-sky-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-cyan-300" />
+              <span>
+                {!status.hasGeminiKey
+                  ? "Add GEMINI_API_KEY in .env.local to activate Jarvis's brain."
+                  : "Add ELEVENLABS_API_KEY & ELEVENLABS_VOICE_ID in .env.local for ElevenLabs voice (browser voice fallback active)."}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Quick Mode Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-500/20 bg-[#040c1b]/80 px-3 py-2.5 backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setWakeWordEnabled((v) => !v)}
+              disabled={!speechSupported}
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer disabled:opacity-40 ${
+                wakeWordEnabled
+                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-100 shadow-[0_0_16px_rgba(0,240,255,0.3)]"
+                  : "border-sky-500/30 bg-sky-950/40 text-sky-300 hover:border-sky-400/50"
+              }`}
+            >
+              <Ear className="h-3.5 w-3.5" />
+              <span>&quot;Hey Jarvis&quot; {wakeWordEnabled ? "ON" : "OFF"}</span>
+            </button>
+
+            <select
+              value={speechLang}
+              onChange={(e) => setSpeechLang(e.target.value)}
+              aria-label="Speech Recognition Language"
+              className="rounded-full border border-sky-500/30 bg-[#020814] px-3 py-1.5 text-xs text-sky-200 focus:border-cyan-400 focus:outline-none"
+            >
+              <option value="en-IN">English / Hinglish (IN)</option>
+              <option value="en-US">English (US)</option>
+              <option value="hi-IN">Hindi (IN)</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setAutoSpeak((v) => !v)}
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                autoSpeak
+                  ? "border-sky-400/50 bg-sky-500/15 text-cyan-100"
+                  : "border-sky-500/25 bg-sky-950/40 text-sky-400"
+              }`}
+            >
+              {autoSpeak ? (
+                <Volume2 className="h-3.5 w-3.5" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">Voice</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenMorningBrief}
+              className="flex items-center gap-1.5 rounded-full border border-cyan-400/45 bg-gradient-to-r from-sky-600/30 to-cyan-500/30 px-3 py-1.5 text-xs font-semibold text-cyan-100 shadow-[0_0_16px_rgba(0,136,255,0.25)] hover:from-sky-600/45 hover:to-cyan-500/45 cursor-pointer"
+            >
+              <Sunrise className="h-3.5 w-3.5 text-cyan-300" />
+              <span>Morning Brief</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMeetingOpen(true)}
+              className="flex items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/25 cursor-pointer"
+            >
+              <NotebookPen className="h-3.5 w-3.5 text-sky-300" />
+              <span>Meeting Mode</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Center Screen: Animated Glowing Blue Core + Big Mic Button */}
+        <section className="my-2 flex flex-col items-center justify-center">
+          <JarvisCore
+            state={coreState}
+            audioLevel={audioLevel}
+            onClick={startDirectListening}
+          />
+
+          {/* Live interim speech caption */}
+          <div className="min-h-[24px] px-4 text-center">
+            {interimTranscript ? (
+              <p className="font-mono text-xs text-cyan-200 animate-pulse">
+                &ldquo;{interimTranscript}&rdquo;
+              </p>
+            ) : voiceError ? (
+              <p className="text-xs text-sky-300">{voiceError}</p>
+            ) : !speechSupported ? (
+              <p className="text-[11px] text-sky-400/80">
+                Web Speech API works best in Chrome/Edge/Safari. You can type below anytime.
+              </p>
+            ) : null}
+          </div>
+
+          {/* Big Mic Button */}
+          <div className="mt-3 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={startDirectListening}
+              disabled={!speechSupported}
+              className={`group relative flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full border-2 transition-all cursor-pointer disabled:opacity-40 ${
+                isListening
+                  ? "border-cyan-200 bg-gradient-to-br from-cyan-400 to-blue-600 text-white shadow-[0_0_40px_rgba(0,240,255,0.75)] scale-105"
+                  : "border-cyan-400/60 bg-gradient-to-br from-sky-600/80 to-blue-800/85 text-cyan-100 shadow-[0_0_28px_rgba(0,136,255,0.5)] hover:border-cyan-300 hover:shadow-[0_0_36px_rgba(0,220,255,0.7)] hover:scale-105"
+              }`}
+              aria-label={isListening ? "Stop Listening" : "Tap to Speak"}
+            >
+              {isListening ? (
+                <MicOff className="h-7 w-7 sm:h-8 sm:w-8" />
+              ) : (
+                <Mic className="h-7 w-7 sm:h-8 sm:w-8" />
+              )}
+            </button>
+
+            {isSpeaking && (
+              <button
+                type="button"
+                onClick={stopSpeaking}
+                className="flex h-11 items-center gap-1.5 rounded-full border border-cyan-400/50 bg-sky-950/80 px-4 text-xs font-medium text-cyan-100 hover:bg-sky-900 cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                <span>Stop Audio</span>
+              </button>
+            )}
+          </div>
+
+          {/* Text command input */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendMessage(inputText);
+            }}
+            className="mt-4 flex w-full max-w-2xl items-center gap-2 rounded-full border border-sky-500/30 bg-[#040d1f]/90 px-4 py-2 shadow-[0_0_25px_rgba(0,136,255,0.12)] focus-within:border-cyan-400/70"
+          >
+            <input
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              placeholder='Speak or type... e.g. "Meeting kal 4 baje set karo" or "Hey Jarvis"'
+              className="flex-1 bg-transparent text-sm text-sky-50 placeholder:text-sky-400/50 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!inputText.trim() || isThinking}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-500 text-white hover:bg-cyan-400 hover:text-slate-950 disabled:opacity-35 transition-colors cursor-pointer"
+              aria-label="Send message"
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        </section>
+
+        {/* Chat History Below */}
+        <section className="mt-4 flex flex-1 flex-col rounded-2xl border border-sky-500/20 bg-[#030916]/80 backdrop-blur-md">
+          <div className="flex items-center justify-between border-b border-sky-500/15 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-300">
+                Neural Comms Log ({memories.length} memories active)
+              </span>
+            </div>
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearChat}
+                className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-sky-400 hover:bg-sky-500/10 hover:text-cyan-200 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>Clear</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex-1 space-y-3 overflow-y-auto p-4 max-h-[380px]">
+            {messages.length === 0 ? (
+              <div className="py-8 text-center">
+                <p className="font-mono text-xs text-cyan-300/90">
+                  &ldquo;At your service, Boss. Tap the core or say Hey Jarvis.&rdquo;
+                </p>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  {[
+                    "Hey Jarvis, aaj ka schedule kya hai?",
+                    "Meeting kal 4 baje set karo",
+                    "Give me my morning brief",
+                    "Remember my main goal is 100k YouTube subs",
+                  ].map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => void sendMessage(prompt)}
+                      className="rounded-full border border-sky-500/30 bg-sky-950/50 px-3 py-1 text-[11px] text-sky-200 hover:border-cyan-400/60 hover:bg-sky-900/50 cursor-pointer"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${
+                    msg.role === "user" ? "items-end" : "items-start"
+                  }`}
+                >
+                  <div
+                    className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                      msg.role === "user"
+                        ? "border border-cyan-400/35 bg-sky-500/20 text-cyan-50"
+                        : "border border-sky-500/25 bg-[#061329]/95 text-sky-100"
+                    }`}
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-3">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                        {msg.role === "user" ? "Boss" : "J.A.R.V.I.S."}
+                      </span>
+                      {msg.role === "assistant" && (
+                        <button
+                          type="button"
+                          onClick={() => void speak(msg.content)}
+                          className="text-sky-400 hover:text-cyan-200 cursor-pointer"
+                          title="Replay with Jarvis voice"
+                        >
+                          <Volume2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="whitespace-pre-line">{msg.content}</p>
+
+                    {msg.memoriesSaved && msg.memoriesSaved.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5 border-t border-sky-500/20 pt-2">
+                        {msg.memoriesSaved.map((mem, idx) => (
+                          <span
+                            key={idx}
+                            className="rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-200"
+                          >
+                            + Memory: {mem}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {msg.actionResult && (
+                      <div className="mt-2.5 rounded-xl border border-cyan-400/35 bg-[#030b1a] p-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 font-medium text-cyan-200">
+                            <CalendarCheck className="h-3.5 w-3.5" />
+                            {msg.actionResult.message}
+                          </span>
+                          {msg.actionResult.authUrl && (
+                            <a
+                              href={msg.actionResult.authUrl}
+                              className="shrink-0 rounded-full bg-sky-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-cyan-400 hover:text-slate-950"
+                            >
+                              Authorize
+                            </a>
+                          )}
+                          {msg.actionResult.event?.htmlLink && (
+                            <a
+                              href={msg.actionResult.event.htmlLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="shrink-0 text-[11px] text-cyan-300 underline"
+                            >
+                              Open
+                            </a>
+                          )}
+                          {msg.actionResult.type === "youtube_hint" && (
+                            <Link
+                              href="/workspace"
+                              className="shrink-0 rounded-full bg-sky-500/25 px-3 py-1 text-[11px] text-cyan-200 hover:bg-sky-500/40"
+                            >
+                              Workspace
+                            </Link>
+                          )}
+                          {msg.actionResult.type === "open_url" &&
+                            msg.actionResult.url && (
+                              <a
+                                href={msg.actionResult.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="shrink-0 rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:brightness-110"
+                              >
+                                Open {msg.actionResult.label || "Site"}
+                              </a>
+                            )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+
+            {isThinking && (
+              <div className="flex items-center gap-2 font-mono text-xs text-cyan-300">
+                <span className="h-2 w-2 rounded-full bg-cyan-400 animate-ping" />
+                <span>J.A.R.V.I.S. is thinking...</span>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
+        </section>
+      </main>
+
+      <MorningBriefModal
+        open={briefOpen}
+        loading={briefLoading}
+        error={briefError}
+        data={briefData}
+        onClose={() => setBriefOpen(false)}
+        onRefresh={handleOpenMorningBrief}
+        onSpeak={(script) => void speak(script)}
+      />
+
+      <MeetingModeModal
+        open={meetingOpen}
+        lang={speechLang}
+        memories={memories}
+        onClose={() => setMeetingOpen(false)}
+        onMemoriesSaved={(saved) => {
+          const merged = mergeClientMemories(saved, memories);
+          setMemories(merged);
+          saveLocalMemories(merged);
+        }}
+        onSpeak={(recap) => void speak(recap)}
+      />
+    </div>
+  );
+}

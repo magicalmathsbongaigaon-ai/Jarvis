@@ -1,0 +1,314 @@
+import type {
+  CalendarEventItem,
+  YouTubeChannelStats,
+  YouTubeCommentItem,
+  YouTubeVideoItem,
+} from "./types";
+
+export async function fetchTodayCalendarEvents(
+  accessToken: string,
+  timeZone = "Asia/Kolkata"
+): Promise<CalendarEventItem[]> {
+  const now = new Date();
+  const startOfDay = new Date(now);
+  startOfDay.setHours(0, 0, 0, 0);
+  const endOfWindow = new Date(startOfDay.getTime() + 36 * 60 * 60 * 1000);
+
+  const url = new URL(
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+  );
+  url.searchParams.set("timeMin", startOfDay.toISOString());
+  url.searchParams.set("timeMax", endOfWindow.toISOString());
+  url.searchParams.set("singleEvents", "true");
+  url.searchParams.set("orderBy", "startTime");
+  url.searchParams.set("maxResults", "15");
+  url.searchParams.set("timeZone", timeZone);
+
+  const res = await fetch(url.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Calendar API error (${res.status}): ${text}`);
+  }
+
+  const data = (await res.json()) as {
+    items?: Array<{
+      id: string;
+      summary?: string;
+      start?: { dateTime?: string; date?: string };
+      end?: { dateTime?: string; date?: string };
+      location?: string;
+      hangoutLink?: string;
+      htmlLink?: string;
+    }>;
+  };
+
+  return (data.items || []).map((item) => ({
+    id: item.id,
+    summary: item.summary || "(Untitled Event)",
+    start: item.start?.dateTime || item.start?.date || "",
+    end: item.end?.dateTime || item.end?.date || "",
+    allDay: Boolean(item.start?.date && !item.start?.dateTime),
+    location: item.location,
+    hangoutLink: item.hangoutLink,
+    htmlLink: item.htmlLink,
+  }));
+}
+
+export async function createGoogleCalendarEvent(
+  accessToken: string,
+  event: {
+    title: string;
+    startIso: string;
+    endIso: string;
+    description?: string;
+    timeZone?: string;
+  }
+) {
+  const res = await fetch(
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        summary: event.title,
+        description: event.description || "Scheduled by J.A.R.V.I.S.",
+        start: {
+          dateTime: event.startIso,
+          ...(event.timeZone ? { timeZone: event.timeZone } : {}),
+        },
+        end: {
+          dateTime: event.endIso,
+          ...(event.timeZone ? { timeZone: event.timeZone } : {}),
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Calendar create error (${res.status}): ${text}`);
+  }
+
+  return (await res.json()) as {
+    id: string;
+    summary: string;
+    htmlLink?: string;
+    start?: { dateTime?: string };
+    end?: { dateTime?: string };
+  };
+}
+
+export async function fetchYouTubeDashboard(accessToken: string): Promise<{
+  channel: YouTubeChannelStats | null;
+  videos: YouTubeVideoItem[];
+  comments: YouTubeCommentItem[];
+}> {
+  const chanUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
+  chanUrl.searchParams.set("part", "snippet,statistics,contentDetails");
+  chanUrl.searchParams.set("mine", "true");
+
+  const chanRes = await fetch(chanUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+
+  if (!chanRes.ok) {
+    const text = await chanRes.text().catch(() => "");
+    throw new Error(`YouTube channel error (${chanRes.status}): ${text}`);
+  }
+
+  const chanData = (await chanRes.json()) as {
+    items?: Array<{
+      id: string;
+      snippet?: {
+        title?: string;
+        customUrl?: string;
+        thumbnails?: { default?: { url?: string }; medium?: { url?: string } };
+      };
+      statistics?: {
+        subscriberCount?: string;
+        viewCount?: string;
+        videoCount?: string;
+      };
+      contentDetails?: {
+        relatedPlaylists?: { uploads?: string };
+      };
+    }>;
+  };
+
+  const ch = chanData.items?.[0];
+  if (!ch) {
+    return { channel: null, videos: [], comments: [] };
+  }
+
+  const channel: YouTubeChannelStats = {
+    id: ch.id,
+    title: ch.snippet?.title || "My YouTube Channel",
+    customUrl: ch.snippet?.customUrl,
+    thumbnail:
+      ch.snippet?.thumbnails?.medium?.url || ch.snippet?.thumbnails?.default?.url,
+    subscriberCount: ch.statistics?.subscriberCount || "0",
+    viewCount: ch.statistics?.viewCount || "0",
+    videoCount: ch.statistics?.videoCount || "0",
+  };
+
+  const uploadsId = ch.contentDetails?.relatedPlaylists?.uploads;
+  if (!uploadsId) {
+    return { channel, videos: [], comments: [] };
+  }
+
+  const plUrl = new URL("https://www.googleapis.com/youtube/v3/playlistItems");
+  plUrl.searchParams.set("part", "contentDetails");
+  plUrl.searchParams.set("playlistId", uploadsId);
+  plUrl.searchParams.set("maxResults", "6");
+
+  const plRes = await fetch(plUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+  if (!plRes.ok) {
+    return { channel, videos: [], comments: [] };
+  }
+  const plData = (await plRes.json()) as {
+    items?: Array<{ contentDetails?: { videoId?: string } }>;
+  };
+
+  const videoIds = (plData.items || [])
+    .map((i) => i.contentDetails?.videoId)
+    .filter((id): id is string => Boolean(id));
+
+  if (!videoIds.length) {
+    return { channel, videos: [], comments: [] };
+  }
+
+  const vidUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
+  vidUrl.searchParams.set("part", "snippet,statistics");
+  vidUrl.searchParams.set("id", videoIds.join(","));
+
+  const vidRes = await fetch(vidUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+  const vidData = vidRes.ok
+    ? ((await vidRes.json()) as {
+        items?: Array<{
+          id: string;
+          snippet?: {
+            title?: string;
+            publishedAt?: string;
+            thumbnails?: { medium?: { url?: string } };
+          };
+          statistics?: {
+            viewCount?: string;
+            likeCount?: string;
+            commentCount?: string;
+          };
+        }>;
+      })
+    : { items: [] };
+
+  const videos: YouTubeVideoItem[] = (vidData.items || []).map((v) => ({
+    id: v.id,
+    title: v.snippet?.title || "Untitled Video",
+    publishedAt: v.snippet?.publishedAt || "",
+    thumbnail: v.snippet?.thumbnails?.medium?.url,
+    viewCount: v.statistics?.viewCount || "0",
+    likeCount: v.statistics?.likeCount || "0",
+    commentCount: v.statistics?.commentCount || "0",
+  }));
+
+  // Fetch top comments across latest 3 videos
+  const comments: YouTubeCommentItem[] = [];
+  for (const video of videos.slice(0, 3)) {
+    try {
+      const cUrl = new URL(
+        "https://www.googleapis.com/youtube/v3/commentThreads"
+      );
+      cUrl.searchParams.set("part", "snippet");
+      cUrl.searchParams.set("videoId", video.id);
+      cUrl.searchParams.set("order", "relevance");
+      cUrl.searchParams.set("maxResults", "4");
+      cUrl.searchParams.set("textFormat", "plainText");
+
+      const cRes = await fetch(cUrl.toString(), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: "no-store",
+      });
+      if (!cRes.ok) continue;
+
+      const cData = (await cRes.json()) as {
+        items?: Array<{
+          id: string;
+          snippet?: {
+            topLevelComment?: {
+              id: string;
+              snippet?: {
+                authorDisplayName?: string;
+                authorProfileImageUrl?: string;
+                textDisplay?: string;
+                likeCount?: number;
+                publishedAt?: string;
+              };
+            };
+          };
+        }>;
+      };
+
+      for (const thread of cData.items || []) {
+        const top = thread.snippet?.topLevelComment;
+        if (!top?.snippet?.textDisplay) continue;
+        comments.push({
+          id: top.id,
+          videoId: video.id,
+          videoTitle: video.title,
+          authorName: top.snippet.authorDisplayName || "Viewer",
+          authorAvatar: top.snippet.authorProfileImageUrl,
+          text: top.snippet.textDisplay,
+          likeCount: top.snippet.likeCount || 0,
+          publishedAt: top.snippet.publishedAt || "",
+        });
+      }
+    } catch {
+      // Skip videos with disabled comments
+    }
+  }
+
+  return { channel, videos, comments };
+}
+
+export async function postYouTubeCommentReply(
+  accessToken: string,
+  parentId: string,
+  textOriginal: string
+) {
+  const res = await fetch(
+    "https://www.googleapis.com/youtube/v3/comments?part=snippet",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        snippet: {
+          parentId,
+          textOriginal,
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`YouTube reply error (${res.status}): ${text}`);
+  }
+
+  return res.json();
+}
