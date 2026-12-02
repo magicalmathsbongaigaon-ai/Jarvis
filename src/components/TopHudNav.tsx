@@ -10,8 +10,10 @@ import {
   LayoutGrid,
   ShieldCheck,
   ListTodo,
+  Smartphone,
 } from "lucide-react";
 import type { AppStatusResponse } from "@/lib/types";
+import { JarvisLogo } from "@/components/JarvisLogo";
 import { ThemePicker } from "@/components/ThemePicker";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -60,15 +62,14 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
     { href: "/workspace", label: "Workspace", icon: LayoutGrid },
     { href: "/memory", label: "Memory", icon: Brain },
     { href: "/tasks", label: "Tasks", icon: ListTodo },
+    { href: "/device", label: "Device", icon: Smartphone },
   ];
 
   return (
     <header className="sticky top-0 z-40 border-b border-sky-500/20 bg-[var(--background)]/85 backdrop-blur-xl">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
         <Link href="/" className="flex items-center gap-2.5 group">
-          <div className="relative flex h-8 w-8 items-center justify-center rounded-full border border-cyan-400/50 bg-sky-500/15 shadow-[0_0_18px_var(--theme-glow)]">
-            <div className="h-3 w-3 rounded-full bg-cyan-300 shadow-[0_0_12px_var(--jarvis-secondary)]" />
-          </div>
+          <JarvisLogo />
           <div>
             <div className="font-mono text-sm font-bold tracking-[0.24em] text-cyan-200 group-hover:text-white transition-colors">
               J.A.R.V.I.S.

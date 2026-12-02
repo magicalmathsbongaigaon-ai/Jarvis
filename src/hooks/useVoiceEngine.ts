@@ -54,6 +54,7 @@ export interface UseVoiceEngineOptions {
   wakeWordEnabled: boolean;
   onCommand: (transcript: string) => void;
   paused?: boolean; // e.g., when Meeting Mode owns the microphone
+  blockedReason?: string;
   useBrowserVoice?: boolean;
   conversationEnabled?: boolean;
 }
@@ -63,6 +64,7 @@ export function useVoiceEngine({
   wakeWordEnabled,
   onCommand,
   paused = false,
+  blockedReason = "Voice is paused. Close other modes and try again.",
   useBrowserVoice = false,
   conversationEnabled = false,
 }: UseVoiceEngineOptions) {
@@ -88,6 +90,7 @@ export function useVoiceEngine({
   const permissionBlockedRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const pausedRef = useRef(paused);
+  const blockedReasonRef = useRef(blockedReason);
   const wakeWordEnabledRef = useRef(wakeWordEnabled);
   const onCommandRef = useRef(onCommand);
   const startRecognitionRef = useRef<(mode: "wake" | "direct") => void>(() => {});
@@ -172,7 +175,8 @@ export function useVoiceEngine({
 
   useEffect(() => {
     pausedRef.current = paused;
-  }, [paused]);
+    blockedReasonRef.current = blockedReason;
+  }, [paused, blockedReason]);
 
   useEffect(() => {
     wakeWordEnabledRef.current = wakeWordEnabled;
@@ -441,7 +445,10 @@ export function useVoiceEngine({
               rec.start();
               setVoiceError(null);
             } catch {
-              // Give up quietly if still blocked
+              setVoiceError("Microphone could not start. Allow microphone access in your browser settings, then tap the microphone again.");
+              modeRef.current = "off";
+              setIsListening(false);
+              setIsWakeReady(false);
             }
           }
         }, 180);
@@ -454,13 +461,14 @@ export function useVoiceEngine({
     startRecognitionRef.current = startRecognition;
   }, [startRecognition]);
 
+  const shouldWakeListen = wakeWordEnabled || (conversationEnabled && followUpOpen);
   useEffect(() => {
     if (paused || isSpeaking) {
       const t = setTimeout(() => stopRecognition(), 0);
       return () => clearTimeout(t);
     }
 
-    if (wakeWordEnabled || (conversationEnabled && followUpOpen)) {
+    if (shouldWakeListen) {
       const t = setTimeout(() => {
         if (!pausedRef.current && !isSpeakingRef.current && modeRef.current !== "direct") {
           startRecognition("wake");
@@ -481,9 +489,7 @@ export function useVoiceEngine({
     }, 0);
     return () => clearTimeout(t);
   }, [
-    wakeWordEnabled,
-    conversationEnabled,
-    followUpOpen,
+    shouldWakeListen,
     paused,
     isSpeaking,
     startRecognition,
@@ -492,6 +498,10 @@ export function useVoiceEngine({
   ]);
 
   const startDirectListening = useCallback(() => {
+    if (pausedRef.current) {
+      setVoiceError(blockedReasonRef.current);
+      return;
+    }
     setVoiceError(null);
     permissionBlockedRef.current = false;
     prepareVoice();

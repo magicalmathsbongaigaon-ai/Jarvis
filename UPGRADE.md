@@ -36,3 +36,12 @@ Browser microphone capture cannot be guaranteed while the app is closed, backgro
 Run `npm test`, `npm run lint`, and `npm run build`. Tests cover the actual SDK's retry behaviour using simulated provider responses, streaming, memory serialization/migration/concurrent writes/deletion, action approval/tampering/replay, Gmail reads, YouTube IDs and preflight checks, timezone/DST boundaries, daily briefing idempotency, scheduler authorization, voice event handlers and core geometry/theme/resource cleanup.
 
 These checks do not prove live provider availability or real microphone timing. Verify owner sign-in, Gmail consent, a test reminder, one deliberately approved Calendar event/YouTube reply, cross-device memory, and the core's visual performance on the user's actual phone after deployment. The automated browser connection was unavailable during final visual review; no visual or physical-device pass is claimed.
+
+## Mobile voice, Gmail and device controls follow-up
+
+- Recognition now depends on the effective wake state, so opening a conversation follow-up window no longer aborts an active wake command. The regression test rerenders the real hook and checks that the recognizer remains alive.
+- Direct microphone taps explain account/login, network and other paused states. Sign into the owner Google account separately on the phone; a desktop login does not sign in a mobile browser or installed PWA. Browser permission must be allowed. Real phone microphone testing is still required.
+- Gmail reads distinguish API disabled, missing consent, domain policy, quota and missing threads. Disabled API errors link to the official Gmail API settings. Google login alone does not grant Gmail scope. Enable Gmail API in the OAuth client's project and grant the read permission on the consent screen.
+- New theme-aware vector Jarvis reactor monogram and versioned PWA icons. Existing installations may need reopening or reinstalling to refresh OS-cached icons.
+- Device page launches supported app links and previews explicitly selected local text files without uploading them. It does not claim arbitrary system access.
+- Android/Windows native companions and iPhone Shortcuts integrations remain unimplemented. They require separate platform builds, explicit permissions and per-action approval for consequential operations. No unrestricted shell, remote device control, or background microphone access was added.

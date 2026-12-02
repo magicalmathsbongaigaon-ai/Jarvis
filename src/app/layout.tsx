@@ -29,8 +29,8 @@ export const metadata: Metadata = {
     title: "JARVIS",
   },
   icons: {
-    icon: "/icons/icon-192.png",
-    apple: "/icons/apple-touch-icon.png",
+    icon: "/icons/icon-192-v3.png",
+    apple: "/icons/apple-touch-icon-v3.png",
   },
 };
 

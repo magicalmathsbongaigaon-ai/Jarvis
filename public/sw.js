@@ -1,5 +1,5 @@
-const CACHE_NAME = "jarvis-static-v2";
-const SHELL_URLS = ["/offline.html", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];
+const CACHE_NAME = "jarvis-static-v3";
+const SHELL_URLS = ["/offline.html", "/icons/icon-192-v3.png", "/icons/icon-512-v3.png", "/icons/apple-touch-icon-v3.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

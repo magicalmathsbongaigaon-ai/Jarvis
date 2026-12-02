@@ -27,9 +27,9 @@ test("offline navigation returns a real offline response", async () => {
 
 test("upgrading Jarvis keeps other applications' caches", async () => {
   const deleted = [];
-  const handlers = worker({ caches: { keys: async () => ["jarvis-shell-v1", "jarvis-static-v2", "another-app"], delete: async (key) => deleted.push(key) } });
+  const handlers = worker({ caches: { keys: async () => ["jarvis-shell-v1", "jarvis-static-v2", "jarvis-static-v3", "another-app"], delete: async (key) => deleted.push(key) } });
   let activation;
   handlers.activate({ waitUntil(promise) { activation = promise; } });
   await activation;
-  assert.deepEqual(deleted, ["jarvis-shell-v1"]);
+  assert.deepEqual(deleted, ["jarvis-shell-v1", "jarvis-static-v2"]);
 });

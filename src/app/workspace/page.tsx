@@ -102,6 +102,8 @@ export default function WorkspacePage() {
     queueMicrotask(() => {
       if (err) {
         setOauthBanner(`Google OAuth notice: ${err}`);
+      } else if (params.get("gmail") === "permission_missing") {
+        setOauthBanner("Google connected, but Gmail permission was not granted. Reconnect Gmail and select read access on the consent screen.");
       } else if (connected) {
         setOauthBanner("Google account linked successfully, Boss.");
       }
@@ -238,7 +240,7 @@ export default function WorkspacePage() {
       <TopHudNav status={status} />
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6">
-        <GmailPanel />
+        <GmailPanel hasReadAccess={Boolean(status?.hasGmailRead)} />
         {eventApproval && <div className="rounded-xl border border-cyan-400/30 p-4"><p className="text-sm text-cyan-100">{eventMessage}</p><ActionApproval key={eventApproval} token={eventApproval} onCancel={() => setEventApproval(null)} onComplete={() => void loadWorkspaceData()} /></div>}
         {oauthBanner && (
           <div className="rounded-xl border border-cyan-400/40 bg-sky-500/15 px-4 py-2.5 text-xs text-cyan-100">

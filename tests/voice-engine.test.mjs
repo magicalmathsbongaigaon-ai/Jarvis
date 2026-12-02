@@ -10,8 +10,8 @@ const compiled = ts.transpileModule(readFileSync(new URL("../src/hooks/useVoiceE
 
 // Run the real hook's event handlers against a controlled speech recognizer.
 // Browser recognition timing itself requires a microphone/device test.
-function setup({ wakeWordEnabled = true, conversationEnabled = false, useBrowserVoice = true, voices = [{ localService: false, lang: "en-IN", name: "Remote" }, { localService: true, lang: "en-IN", name: "Device" }], deviceSpeechAvailable = true } = {}) {
-  const effects = [], recognizers = [], commands = [], utterances = [], states = [], timers = new Map();
+function setup({ wakeWordEnabled = true, conversationEnabled = false, useBrowserVoice = true, voices = [{ localService: false, lang: "en-IN", name: "Remote" }, { localService: true, lang: "en-IN", name: "Device" }], deviceSpeechAvailable = true, paused = false, blockedReason } = {}) {
+  const recognizers = [], commands = [], utterances = [], states = [], timers = new Map();
   const listeners = new Map();
   const testDocument = { visibilityState: "visible", addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: (name) => listeners.delete(name) };
   let tick = 0, nextTimer = 0, beeps = 0, requests = 0;
@@ -31,10 +31,13 @@ function setup({ wakeWordEnabled = true, conversationEnabled = false, useBrowser
     close() { return Promise.resolve(); }
   }
   const synth = { getVoices: () => voices, cancel() {}, speak(utterance) { utterances.push(utterance); } };
+  let cursor = 0, dirty = false; const slots = [], pendingEffects = [];
+  const changed = (a, b) => !a || a.length !== b.length || b.some((v, i) => !Object.is(v, a[i]));
   const hooks = {
-    useState(initial) { const index = states.length; states.push(initial); return [initial, (value) => { states[index] = value; }]; },
-    useRef: (current) => ({ current }), useCallback: (callback) => callback,
-    useSyncExternalStore: (_subscribe, snapshot) => snapshot(), useEffect: (effect) => effects.push(effect),
+    useState(initial) { const slot = cursor++; if (!slots[slot]) { const index = states.length; states.push(initial); slots[slot] = { index }; } const index = slots[slot].index; return [states[index], (value) => { const next = typeof value === "function" ? value(states[index]) : value; if (!Object.is(next, states[index])) { states[index] = next; dirty = true; } }]; },
+    useRef(current) { const slot = cursor++; return slots[slot] ||= { current }; },
+    useCallback(callback, deps) { const slot = cursor++; if (changed(slots[slot]?.deps, deps)) slots[slot] = { deps, callback }; return slots[slot].callback; },
+    useSyncExternalStore: (_subscribe, snapshot) => snapshot(), useEffect(effect, deps) { const slot = cursor++; if (changed(slots[slot]?.deps, deps)) { pendingEffects.push(() => { slots[slot]?.cleanup?.(); slots[slot] = { deps, cleanup: effect() }; }); } },
   };
   const hookModule = { exports: {} };
   vm.runInNewContext(compiled, {
@@ -47,13 +50,15 @@ function setup({ wakeWordEnabled = true, conversationEnabled = false, useBrowser
     clearTimeout: (id) => timers.delete(id), requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     AbortController, console, queueMicrotask,
   });
-  const engine = hookModule.exports.useVoiceEngine({ lang: "en-IN", wakeWordEnabled, conversationEnabled, useBrowserVoice, onCommand: (command) => commands.push(command) });
-  const cleanups = effects.map((effect) => effect()).filter((cleanup) => typeof cleanup === "function");
+  let engine;
+  function render() { cursor = 0; dirty = false; engine = hookModule.exports.useVoiceEngine({ lang: "en-IN", wakeWordEnabled, conversationEnabled, useBrowserVoice, paused, blockedReason, onCommand: (command) => commands.push(command) }); pendingEffects.splice(0).forEach((run) => run()); }
+  render();
+  function rerender() { for (let i = 0; dirty && i < 20; i++) render(); }
   function advance(ms) {
     tick += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= tick) { timers.delete(id); timer.callback(); }
   }
-  return { engine, advance, recognizers, commands, utterances, states, unmount: () => cleanups.forEach((cleanup) => cleanup()), visibility: (value) => { testDocument.visibilityState = value; listeners.get("visibilitychange")?.(); }, get beeps() { return beeps; }, get requests() { return requests; } };
+  return { get engine() { return engine; }, rerender, advance, recognizers, commands, utterances, states, unmount: () => slots.forEach((slot) => slot?.cleanup?.()), visibility: (value) => { testDocument.visibilityState = value; listeners.get("visibilitychange")?.(); }, get beeps() { return beeps; }, get requests() { return requests; } };
 }
 
 test("a spoken question accepts a follow-up without another wake phrase and waits through pauses", async () => {
@@ -263,4 +268,15 @@ test("leaving the Core screen releases its microphone and restart timers", () =>
   assert.equal(rec.aborted, true);
   assert.equal(rec.onresult, null);
   assert.equal(app.recognizers.length, 1);
+});
+
+test("React follow-up state changes do not abort an active wake command", () => {
+  const app = setup({ conversationEnabled: true }); app.advance(20); app.rerender();
+  const rec = app.recognizers.at(-1); rec.result("hey jarvis tell me", true); app.rerender();
+  assert.notEqual(rec.aborted, true); rec.result("about tomorrow", true); app.rerender(); app.advance(1800);
+  assert.deepEqual(app.commands, ["tell me about tomorrow"]);
+});
+test("paused mobile mic explains the account gate instead of silently ignoring taps", () => {
+  const app = setup({ paused: true, blockedReason: "Connect Google on this phone." });
+  app.engine.startDirectListening(); assert.equal(app.states[4], "Connect Google on this phone."); assert.equal(app.recognizers.length, 0);
 });

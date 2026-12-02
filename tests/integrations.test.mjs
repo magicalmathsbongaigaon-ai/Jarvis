@@ -27,3 +27,11 @@ test("scheduler rejects missing or wrong bearer secrets", async () => {
   for (const authorization of ["", "Bearer wrong", "Bearer секрет"]) { const response = await route.GET({ headers: { get: () => authorization } }); assert.equal(response.status, 401); }
   assert.equal(h.state.calls.length, 0);
 });
+
+test("Gmail errors distinguish disabled API, consent, policy and quota without exposing upstream data", async () => {
+  for (const [reason, code, status] of [["SERVICE_DISABLED", "gmail_api_disabled", 403], ["insufficientPermissions", "gmail_consent_required", 401], ["domainPolicy", "gmail_policy_blocked", 403], ["rateLimitExceeded", "gmail_rate_limited", 429]]) {
+    const h = harness({ fetch: async () => Response.json({ error: { message: "private upstream detail", details: [{ reason }] } }, { status: 403 }) });
+    const gmail = h.load("src/lib/gmail.ts");
+    await assert.rejects(gmail.fetchInbox("secret-token"), (err) => err.code === code && err.status === status && !err.message.includes("private upstream detail"));
+  }
+});

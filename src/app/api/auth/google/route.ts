@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     req.nextUrl.searchParams.get("mode") === "gmail" ? "gmail" : req.nextUrl.searchParams.get("mode") === "write" ? "write" : "readonly";
   const returnTo = safeReturnPath(req.nextUrl.searchParams.get("next"));
   const nonce = crypto.randomBytes(16).toString("hex");
-  const statePayload = JSON.stringify({ nonce, returnTo });
+  const statePayload = JSON.stringify({ nonce, returnTo, mode });
   const encodedState = Buffer.from(statePayload, "utf8").toString("base64url");
 
   const cookieStore = await cookies();

@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  let parsedState: { nonce?: string; returnTo?: string } = {};
+  let parsedState: { nonce?: string; returnTo?: string; mode?: string } = {};
   try {
     parsedState = JSON.parse(
       Buffer.from(stateParam, "base64url").toString("utf8")
@@ -109,5 +109,6 @@ export async function GET(req: NextRequest) {
 
   const destination = new URL(safeReturnPath(parsedState.returnTo), baseUrl);
   destination.searchParams.set("connected", "1");
+  if (parsedState.mode === "gmail" && !tokenData.scope?.split(" ").includes("https://www.googleapis.com/auth/gmail.readonly")) destination.searchParams.set("gmail", "permission_missing");
   return NextResponse.redirect(destination);
 }
