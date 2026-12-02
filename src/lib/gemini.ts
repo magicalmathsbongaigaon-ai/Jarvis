@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { getServerEnv } from "./env";
+import { readStreamedReply } from "./chat-stream";
 import type {
   CalendarEventItem,
   ChatMessage,
@@ -102,6 +103,7 @@ export async function runJarvisChat(params: {
   timezone: string;
   calendarEvents?: CalendarEventItem[];
   youtubeChannel?: YouTubeChannelStats | null;
+  onReply?: (reply: string) => void;
 }): Promise<JarvisChatOutput> {
   const ai = getGeminiClient();
   const relevantMemories = selectRelevantMemories(params.memories, params.message);
@@ -153,7 +155,7 @@ Rules:
     parts: [{ text: h.content }],
   }));
 
-  const response = await generateWithFallback(ai, {
+  const request: Parameters<GoogleGenAI["models"]["generateContent"]>[0] = {
     model: DEFAULT_MODEL,
     contents: [
       ...recentHistory,
@@ -215,9 +217,35 @@ Rules:
         required: ["reply", "newMemories"],
       },
     },
-  });
+  };
 
-  const text = response.text || "{}";
+  let text = "";
+  let replySent = false;
+  // Reply is the first schema field, so speech can start before metadata,
+  // memory persistence and Google actions finish.
+  if (params.onReply) {
+    let stream;
+    try {
+      stream = await ai.models.generateContentStream(request);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (request.model === "gemini-3.5-flash-lite" || !/404|NOT_FOUND|no longer available/.test(message)) throw err;
+      stream = await ai.models.generateContentStream({ ...request, model: "gemini-3.5-flash-lite" });
+    }
+    for await (const chunk of stream) {
+      text += chunk.text || "";
+      if (!replySent) {
+        const reply = readStreamedReply(text);
+        if (reply !== null) {
+          params.onReply(reply);
+          replySent = true;
+        }
+      }
+    }
+  } else {
+    const response = await generateWithFallback(ai, request);
+    text = response.text || "{}";
+  }
   try {
     const parsed = JSON.parse(text) as JarvisChatOutput;
     return {
@@ -235,7 +263,7 @@ Rules:
     };
   } catch {
     return {
-      reply: text || "Systems nominal, Boss. Say that again?",
+      reply: replySent ? readStreamedReply(text)! : "I could not finish that response, Boss. Please try again.",
       newMemories: [],
     };
   }

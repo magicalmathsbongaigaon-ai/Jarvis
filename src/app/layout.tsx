@@ -1,22 +1,26 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { PwaRegistrar } from "@/components/PwaRegistrar";
 import "./globals.css";
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: "../../public/fonts/Geist.woff2",
+  weight: "100 900",
+  display: "swap",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "../../public/fonts/GeistMono.woff2",
+  weight: "100 900",
+  display: "swap",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
   title: "J.A.R.V.I.S. — Personal Voice AI",
   description:
-    "Futuristic personal voice AI assistant with Gemini 2.5 Flash, ElevenLabs streaming, Memory, Google Workspace & Morning Brief.",
+    "Personal voice AI assistant with Gemini, ElevenLabs streaming, Memory, Google Workspace & Morning Brief.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

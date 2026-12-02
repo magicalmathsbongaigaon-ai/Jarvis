@@ -1,11 +1,10 @@
-const CACHE_NAME = "jarvis-shell-v1";
-const SHELL_URLS = ["/", "/memory", "/workspace", "/manifest.webmanifest"];
+const CACHE_NAME = "jarvis-static-v2";
+const SHELL_URLS = ["/offline.html", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)).then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
@@ -13,7 +12,7 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key.startsWith("jarvis-") && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       )
     )
@@ -23,20 +22,25 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Always keep API calls and OAuth routes network-only
-  if (url.pathname.startsWith("/api/") || event.request.method !== "GET") {
+  // Never cache API streams, OAuth or RSC page payloads.
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || event.request.method !== "GET") {
     return;
   }
 
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response && response.status === 200 && url.origin === self.location.origin) {
-          const cloned = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, cloned)).catch(() => {});
-        }
-        return response;
-      })
-      .catch(() => caches.match(event.request))
-  );
+  if (event.request.mode === "navigate") {
+    event.respondWith(fetch(event.request).catch(async () =>
+      (await caches.match("/offline.html")) || new Response("Jarvis is offline", { status: 503 })));
+    return;
+  }
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
+    event.respondWith(caches.match(event.request).then(async (cached) => {
+      if (cached) return cached;
+      const response = await fetch(event.request);
+      if (response.ok) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(event.request, response.clone());
+      }
+      return response;
+    }));
+  }
 });

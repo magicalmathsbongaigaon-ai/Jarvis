@@ -22,6 +22,7 @@ import { MeetingModeModal } from "@/components/MeetingModeModal";
 import { MorningBriefModal } from "@/components/MorningBriefModal";
 import { TopHudNav } from "@/components/TopHudNav";
 import { useVoiceEngine } from "@/hooks/useVoiceEngine";
+import { readChatResponse } from "@/lib/chat-stream";
 import {
   loadLocalChat,
   loadLocalMemories,
@@ -106,6 +107,7 @@ export default function JarvisHomePage() {
   } = useVoiceEngine({
     lang: speechLang,
     wakeWordEnabled,
+    useBrowserVoice: status ? !status.hasElevenLabs : false,
     paused: meetingOpen,
     onCommand: (transcript) => sendMessageRef.current(transcript),
   });
@@ -162,16 +164,18 @@ export default function JarvisHomePage() {
       saveLocalChat(nextMessages);
       setInputText("");
       setIsThinking(true);
+      const assistantId = crypto.randomUUID();
+      let earlyReply = "";
 
       try {
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
         const res = await fetch("/api/chat", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
           body: JSON.stringify({
             message: text,
-            history: nextMessages.slice(-10).map((m) => ({
+            history: messages.slice(-10).map((m) => ({
               role: m.role,
               content: m.content,
             })),
@@ -181,7 +185,7 @@ export default function JarvisHomePage() {
           }),
         });
 
-        const data = (await res.json()) as {
+        const data = await readChatResponse<{
           reply?: string;
           savedMemories?: MemoryItem[];
           extractedMemories?: Array<{
@@ -190,7 +194,16 @@ export default function JarvisHomePage() {
           }>;
           actionResult?: ChatActionResult | null;
           error?: string;
-        };
+        }>(res, (reply) => {
+          earlyReply = reply;
+          setMessages([...nextMessages, {
+            id: assistantId,
+            role: "assistant",
+            content: reply,
+            timestamp: new Date().toISOString(),
+          }]);
+          if (autoSpeak && reply) void speak(reply);
+        });
 
         if (!res.ok) {
           throw new Error(data.error || "Jarvis neural core failed to respond.");
@@ -237,7 +250,7 @@ export default function JarvisHomePage() {
         }
 
         const assistantMsg: ChatMessage = {
-          id: crypto.randomUUID(),
+          id: assistantId,
           role: "assistant",
           content: data.reply || "Ready, Boss.",
           timestamp: new Date().toISOString(),
@@ -249,7 +262,7 @@ export default function JarvisHomePage() {
         setMessages(finalMessages);
         saveLocalChat(finalMessages);
 
-        if (autoSpeak && assistantMsg.content) {
+        if (autoSpeak && assistantMsg.content && !earlyReply) {
           void speak(assistantMsg.content);
         }
 
@@ -266,7 +279,11 @@ export default function JarvisHomePage() {
               : "System alert, Boss: Connection interrupted.",
           timestamp: new Date().toISOString(),
         };
-        const finalMessages = [...nextMessages, errMsg];
+        const finalMessages: ChatMessage[] = [
+          ...nextMessages,
+          ...(earlyReply ? [{ id: assistantId, role: "assistant" as const, content: earlyReply, timestamp: new Date().toISOString() }] : []),
+          errMsg,
+        ];
         setMessages(finalMessages);
         saveLocalChat(finalMessages);
       } finally {

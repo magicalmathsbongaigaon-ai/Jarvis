@@ -21,6 +21,8 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
   const pathname = usePathname();
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+  const [installHelp, setInstallHelp] = useState(false);
+  const [installed, setInstalled] = useState(false);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -28,14 +30,27 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
     window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
+    const standalone = window.matchMedia("(display-mode: standalone)");
+    const syncInstalled = () => setInstalled(standalone.matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+    const onInstalled = () => { setInstalled(true); setInstallPrompt(null); setInstallHelp(false); };
+    queueMicrotask(syncInstalled);
+    standalone.addEventListener("change", syncInstalled);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handler);
+      window.removeEventListener("appinstalled", onInstalled);
+      standalone.removeEventListener("change", syncInstalled);
+    };
   }, []);
 
   const handleInstall = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    await installPrompt.userChoice;
-    setInstallPrompt(null);
+    if (!installPrompt) { setInstallHelp((value) => !value); return; }
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome !== "accepted") setInstallHelp(true);
+    } catch { setInstallHelp(true); }
+    finally { setInstallPrompt(null); }
   };
 
   const navItems = [
@@ -46,7 +61,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-sky-500/20 bg-[#02050d]/85 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
         <Link href="/" className="flex items-center gap-2.5 group">
           <div className="relative flex h-8 w-8 items-center justify-center rounded-full border border-cyan-400/50 bg-sky-500/15 shadow-[0_0_18px_rgba(0,180,255,0.45)]">
             <div className="h-3 w-3 rounded-full bg-cyan-300 shadow-[0_0_12px_#00f0ff]" />
@@ -61,7 +76,7 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
           </div>
         </Link>
 
-        <nav className="flex items-center gap-1 sm:gap-2">
+        <nav className="order-3 flex w-full items-center justify-center gap-1 sm:order-none sm:w-auto sm:gap-2">
           {navItems.map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;
@@ -83,13 +98,13 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
         </nav>
 
         <div className="flex items-center gap-2">
-          {installPrompt && (
+          {!installed && (
             <button
               onClick={handleInstall}
               className="flex items-center gap-1.5 rounded-full border border-cyan-400/50 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25 transition-all cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Install App</span>
+              <span>Install App</span>
             </button>
           )}
 
@@ -113,6 +128,13 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
           )}
         </div>
       </div>
+      {installHelp && !installed && (
+        <div className="mx-auto max-w-5xl px-4 pb-3 text-xs leading-relaxed text-sky-200" role="status">
+          <p>Android: open this site in Chrome, then menu (⋮) → Add to Home screen → Install.</p>
+          <p>iPhone: open in Safari, then Share → Add to Home Screen.</p>
+          <p className="mt-1 text-sky-300/80">An internet connection is needed for AI replies. Keep Jarvis open to use voice commands.</p>
+        </div>
+      )}
     </header>
   );
 }

@@ -17,28 +17,30 @@ import type {
   MemoryItem,
 } from "@/lib/types";
 
-export async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as {
+interface ChatBody {
       message?: string;
       history?: Pick<ChatMessage, "role" | "content">[];
       memories?: MemoryItem[];
       clientNowIso?: string;
       timezone?: string;
-    };
+}
 
-    const message = body.message?.trim();
-    if (!message) {
-      return NextResponse.json(
-        { error: "Message is required." },
-        { status: 400 }
-      );
-    }
+async function processChat(body: ChatBody, onReply?: (reply: string) => void) {
+
+    const message = body.message!.trim();
 
     const timezone = body.timezone || "Asia/Kolkata";
     const clientNowIso = body.clientNowIso || new Date().toISOString();
 
-    const serverMemories = await getAllMemories();
+    const lower = message.toLowerCase();
+    const needsCalendar = /\b(calendar|meeting|schedule|aaj|kal|today|tomorrow|appointment|remind|event)\b|\u092e\u0940\u091f\u093f\u0902\u0917|\u0915\u0948\u0932\u0947\u0902\u0921\u0930|\u0906\u091c|\u0915\u0932|\u092f\u093e\u0926/.test(lower);
+    const needsYouTube = /\b(youtube|channel|video|subscriber|comment)\b|\u092f\u0942\u091f\u094d\u092f\u0942\u092c|\u091a\u0948\u0928\u0932/.test(lower);
+    // Refresh OAuth only for requests that actually use Google, in parallel
+    // with loading memories. Ordinary conversation needs neither wait.
+    const [serverMemories, googleAuth] = await Promise.all([
+      getAllMemories(),
+      needsCalendar || needsYouTube ? getValidGoogleAccessToken() : Promise.resolve(null),
+    ]);
     const combinedMemories = mergeMemories(
       serverMemories,
       Array.isArray(body.memories) ? body.memories : []
@@ -47,10 +49,8 @@ export async function POST(req: NextRequest) {
     // Lightly enrich with live Google data if user is connected & mentions schedule or YouTube
     let calendarEvents = undefined;
     let youtubeChannel = undefined;
-    const googleAuth = await getValidGoogleAccessToken();
 
     if (googleAuth) {
-      const lower = message.toLowerCase();
       if (
         (lower.includes("calendar") ||
           lower.includes("meeting") ||
@@ -109,20 +109,25 @@ export async function POST(req: NextRequest) {
       timezone,
       calendarEvents,
       youtubeChannel,
+      onReply,
     });
 
+    onReply?.(result.reply);
+
     // Save newly extracted memories automatically
-    const savedMemoryItems = await addMemoriesBatch(
+    const savedMemoriesPromise = addMemoriesBatch(
       result.newMemories.map((m) => ({
         content: m.content,
         category: m.category,
         source: "auto" as const,
       }))
-    );
+    ).catch(() => []); // Client receives extracted memories even if storage is unavailable.
 
     // Handle Calendar event creation intent if requested
     let actionResult: ChatActionResult | null = null;
     if (result.calendarAction?.shouldCreate) {
+      // The model may recognize a scheduling request without an intent keyword.
+      const calendarAuth = googleAuth || await getValidGoogleAccessToken();
       const evt = {
         title: result.calendarAction.title,
         startIso: result.calendarAction.startIso,
@@ -131,7 +136,7 @@ export async function POST(req: NextRequest) {
         timeZone: timezone,
       };
 
-      if (!googleAuth) {
+      if (!calendarAuth) {
         actionResult = {
           type: "calendar_needs_auth",
           message:
@@ -141,7 +146,7 @@ export async function POST(req: NextRequest) {
         };
       } else if (
         !hasScope(
-          googleAuth.session,
+          calendarAuth.session,
           "https://www.googleapis.com/auth/calendar.events"
         )
       ) {
@@ -155,7 +160,7 @@ export async function POST(req: NextRequest) {
       } else {
         try {
           const created = await createGoogleCalendarEvent(
-            googleAuth.accessToken,
+            calendarAuth.accessToken,
             evt
           );
           actionResult = {
@@ -202,12 +207,53 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    return NextResponse.json({
+    return {
       reply: result.reply,
-      savedMemories: savedMemoryItems,
+      savedMemories: await savedMemoriesPromise,
       // Also return raw extracted items in case server is Vercel stateless without KV
       extractedMemories: result.newMemories,
       actionResult,
+    };
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json() as ChatBody;
+    if (typeof body.message !== "string" || !body.message.trim()) {
+      return NextResponse.json({ error: "Message is required." }, { status: 400 });
+    }
+    if (!req.headers.get("accept")?.includes("application/x-ndjson")) {
+      return NextResponse.json(await processChat(body));
+    }
+    const encoder = new TextEncoder();
+    let cancelled = false;
+    const stream = new ReadableStream({
+      async start(controller) {
+        const emit = (event: unknown) => {
+          if (!cancelled) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        };
+        let sentReply = false;
+        try {
+          const data = await processChat(body, (reply) => {
+            if (sentReply) return;
+            sentReply = true;
+            emit({ type: "reply", reply });
+          });
+          emit({ type: "complete", data });
+        } catch (err) {
+          emit({ type: "error", error: err instanceof Error ? err.message : "Chat error" });
+        } finally {
+          if (!cancelled) controller.close();
+        }
+      },
+      cancel() { cancelled = true; },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+        "X-Accel-Buffering": "no",
+      },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Chat error";

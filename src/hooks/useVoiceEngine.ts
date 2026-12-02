@@ -53,6 +53,7 @@ export interface UseVoiceEngineOptions {
   wakeWordEnabled: boolean;
   onCommand: (transcript: string) => void;
   paused?: boolean; // e.g., when Meeting Mode owns the microphone
+  useBrowserVoice?: boolean;
 }
 
 export function useVoiceEngine({
@@ -60,6 +61,7 @@ export function useVoiceEngine({
   wakeWordEnabled,
   onCommand,
   paused = false,
+  useBrowserVoice = false,
 }: UseVoiceEngineOptions) {
   const speechSupported = useSyncExternalStore(
     () => () => {},
@@ -85,6 +87,9 @@ export function useVoiceEngine({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const speechGenerationRef = useRef(0);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     onCommandRef.current = onCommand;
@@ -107,10 +112,17 @@ export function useVoiceEngine({
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    speechGenerationRef.current += 1;
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.src = "";
       audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -404,6 +416,14 @@ export function useVoiceEngine({
       stopSpeaking();
       stopRecognition();
 
+      const speechGeneration = speechGenerationRef.current;
+      if (useBrowserVoice) {
+        speakWithBrowserFallback(clean);
+        return;
+      }
+      const abort = new AbortController();
+      ttsAbortRef.current = abort;
+
       isSpeakingRef.current = true;
       setIsSpeaking(true);
 
@@ -412,7 +432,9 @@ export function useVoiceEngine({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: clean }),
+          signal: abort.signal,
         });
+        if (speechGeneration !== speechGenerationRef.current) return;
 
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as {
@@ -485,9 +507,11 @@ export function useVoiceEngine({
           });
         } else {
           const blob = await res.blob();
+          if (speechGeneration !== speechGenerationRef.current) return;
           audioUrl = URL.createObjectURL(blob);
           audio.src = audioUrl;
         }
+        audioUrlRef.current = audioUrl;
 
         // Wire Web Audio API AnalyserNode so Jarvis Core reacts dynamically to audio
         try {
@@ -535,23 +559,30 @@ export function useVoiceEngine({
 
         audio.onended = () => {
           URL.revokeObjectURL(audioUrl);
+          if (speechGeneration !== speechGenerationRef.current) return;
+          audioUrlRef.current = null;
           isSpeakingRef.current = false;
           setIsSpeaking(false);
           stopMeter();
         };
         audio.onerror = () => {
           URL.revokeObjectURL(audioUrl);
+          if (speechGeneration !== speechGenerationRef.current) return;
+          audioUrlRef.current = null;
           isSpeakingRef.current = false;
           setIsSpeaking(false);
           stopMeter();
         };
 
+        if (speechGeneration !== speechGenerationRef.current) return;
         await audio.play();
       } catch {
-        speakWithBrowserFallback(clean);
+        if (speechGeneration === speechGenerationRef.current) {
+          speakWithBrowserFallback(clean);
+        }
       }
     },
-    [speakWithBrowserFallback, stopMeter, stopRecognition, stopSpeaking]
+    [speakWithBrowserFallback, stopMeter, stopRecognition, stopSpeaking, useBrowserVoice]
   );
 
   return {
