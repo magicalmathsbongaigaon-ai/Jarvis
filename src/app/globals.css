@@ -37,6 +37,9 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
   color-scheme: dark;
 }
 
+:root[data-jarvis-theme="cyan"] {
+  --jarvis-primary: #06b6d4; --jarvis-secondary: #67e8f9; --background: #020b0f; --foreground: #e0fbff;
+}
 :root[data-jarvis-theme="violet"] {
   --jarvis-primary: #a855f7; --jarvis-secondary: #f472d0; --background: #090413; --foreground: #f5edff;
 }
@@ -48,6 +51,9 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
 }
 :root[data-jarvis-theme="crimson"] {
   --jarvis-primary: #f43f5e; --jarvis-secondary: #fbbf24; --background: #100407; --foreground: #fff0ed;
+}
+:root[data-jarvis-theme="scarlet"] {
+  --jarvis-primary: #dc2626; --jarvis-secondary: #f87171; --background: #120305; --foreground: #ffe4e6;
 }
 :root[data-jarvis-theme="silver"] {
   --jarvis-primary: #94a3b8; --jarvis-secondary: #e2f3ff; --background: #070a0f; --foreground: #f1f5f9;

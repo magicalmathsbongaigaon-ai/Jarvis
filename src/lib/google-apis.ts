@@ -1,5 +1,6 @@
 import { calendarDayWindow } from "./calendar-time";
 import type {
+  CalendarConflict,
   CalendarEventItem,
   YouTubeChannelStats,
   YouTubeCommentItem,
@@ -11,20 +12,40 @@ export async function fetchTodayCalendarEvents(
   timeZone = "Asia/Kolkata"
 ): Promise<CalendarEventItem[]> {
   const window = calendarDayWindow(timeZone);
+  return fetchCalendarEventsRange(accessToken, window.start, window.end, timeZone, 15);
+}
 
+export async function fetchUpcomingCalendarEvents(
+  accessToken: string,
+  timeZone = "Asia/Kolkata",
+  days = 7
+): Promise<CalendarEventItem[]> {
+  const start = new Date().toISOString();
+  const end = new Date(Date.now() + Math.min(30, Math.max(1, days)) * 86_400_000).toISOString();
+  return fetchCalendarEventsRange(accessToken, start, end, timeZone, 40);
+}
+
+export async function fetchCalendarEventsRange(
+  accessToken: string,
+  timeMin: string,
+  timeMax: string,
+  timeZone = "Asia/Kolkata",
+  maxResults = 25
+): Promise<CalendarEventItem[]> {
   const url = new URL(
     "https://www.googleapis.com/calendar/v3/calendars/primary/events"
   );
-  url.searchParams.set("timeMin", window.start);
-  url.searchParams.set("timeMax", window.end);
+  url.searchParams.set("timeMin", timeMin);
+  url.searchParams.set("timeMax", timeMax);
   url.searchParams.set("singleEvents", "true");
   url.searchParams.set("orderBy", "startTime");
-  url.searchParams.set("maxResults", "15");
+  url.searchParams.set("maxResults", String(maxResults));
   url.searchParams.set("timeZone", timeZone);
 
   const res = await fetch(url.toString(), {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: "no-store",
+    signal: AbortSignal.timeout(10000),
   });
 
   if (!res.ok) {
@@ -36,6 +57,7 @@ export async function fetchTodayCalendarEvents(
     items?: Array<{
       id: string;
       summary?: string;
+      description?: string;
       start?: { dateTime?: string; date?: string };
       end?: { dateTime?: string; date?: string };
       location?: string;
@@ -47,6 +69,7 @@ export async function fetchTodayCalendarEvents(
   return (data.items || []).map((item) => ({
     id: item.id,
     summary: item.summary || "(Untitled Event)",
+    description: item.description,
     start: item.start?.dateTime || item.start?.date || "",
     end: item.end?.dateTime || item.end?.date || "",
     allDay: Boolean(item.start?.date && !item.start?.dateTime),
@@ -56,6 +79,58 @@ export async function fetchTodayCalendarEvents(
   }));
 }
 
+export function findCalendarConflicts(events: CalendarEventItem[]): CalendarConflict[] {
+  const timed = events
+    .filter((e) => !e.allDay && Number.isFinite(Date.parse(e.start)) && Number.isFinite(Date.parse(e.end)))
+    .map((e) => ({ event: e, start: Date.parse(e.start), end: Date.parse(e.end) }))
+    .sort((a, b) => a.start - b.start);
+
+  const conflicts: CalendarConflict[] = [];
+  for (let i = 0; i < timed.length; i++) {
+    for (let j = i + 1; j < timed.length; j++) {
+      if (timed[j].start < timed[i].end) {
+        conflicts.push({ first: timed[i].event, second: timed[j].event });
+      } else {
+        break;
+      }
+    }
+  }
+  return conflicts;
+}
+
+export function suggestAvailableSlots(
+  events: CalendarEventItem[],
+  durationMinutes = 30,
+  now = new Date()
+): Array<{ startIso: string; endIso: string }> {
+  const durationMs = Math.min(240, Math.max(15, durationMinutes)) * 60_000;
+  const busy = events
+    .filter((e) => !e.allDay && Number.isFinite(Date.parse(e.start)) && Number.isFinite(Date.parse(e.end)))
+    .map((e) => ({ start: Date.parse(e.start), end: Date.parse(e.end) }))
+    .sort((a, b) => a.start - b.start);
+
+  const suggestions: Array<{ startIso: string; endIso: string }> = [];
+  // Scan next 48 hours in 30-minute increments during reasonable daytime hours (09:00-20:00 UTC/local heuristic)
+  let cursor = Math.ceil(now.getTime() / (30 * 60_000)) * 30 * 60_000 + 30 * 60_000;
+  const horizon = now.getTime() + 48 * 3_600_000;
+
+  while (cursor + durationMs <= horizon && suggestions.length < 4) {
+    const slotEnd = cursor + durationMs;
+    const overlaps = busy.some((b) => cursor < b.end && slotEnd > b.start);
+    if (!overlaps) {
+      suggestions.push({
+        startIso: new Date(cursor).toISOString(),
+        endIso: new Date(slotEnd).toISOString(),
+      });
+      cursor += Math.max(durationMs, 60 * 60_000);
+    } else {
+      cursor += 30 * 60_000;
+    }
+  }
+
+  return suggestions;
+}
+
 export async function createGoogleCalendarEvent(
   accessToken: string,
   event: {
@@ -63,6 +138,7 @@ export async function createGoogleCalendarEvent(
     startIso: string;
     endIso: string;
     description?: string;
+    location?: string;
     timeZone?: string;
   }
 ) {
@@ -77,6 +153,7 @@ export async function createGoogleCalendarEvent(
       body: JSON.stringify({
         summary: event.title,
         description: event.description || "Scheduled by J.A.R.V.I.S.",
+        ...(event.location ? { location: event.location } : {}),
         start: {
           dateTime: event.startIso,
           ...(event.timeZone ? { timeZone: event.timeZone } : {}),
@@ -86,6 +163,7 @@ export async function createGoogleCalendarEvent(
           ...(event.timeZone ? { timeZone: event.timeZone } : {}),
         },
       }),
+      signal: AbortSignal.timeout(10000),
     }
   );
 
@@ -101,6 +179,83 @@ export async function createGoogleCalendarEvent(
     start?: { dateTime?: string };
     end?: { dateTime?: string };
   };
+}
+
+export async function updateGoogleCalendarEvent(
+  accessToken: string,
+  eventId: string,
+  event: {
+    title?: string;
+    startIso?: string;
+    endIso?: string;
+    description?: string;
+    location?: string;
+    timeZone?: string;
+  }
+) {
+  if (!/^[a-zA-Z0-9_-]{3,200}$/.test(eventId)) {
+    throw new Error("Invalid Calendar event ID.");
+  }
+  const patch: Record<string, unknown> = {};
+  if (event.title) patch.summary = event.title;
+  if (event.description !== undefined) patch.description = event.description;
+  if (event.location !== undefined) patch.location = event.location;
+  if (event.startIso) {
+    patch.start = {
+      dateTime: event.startIso,
+      ...(event.timeZone ? { timeZone: event.timeZone } : {}),
+    };
+  }
+  if (event.endIso) {
+    patch.end = {
+      dateTime: event.endIso,
+      ...(event.timeZone ? { timeZone: event.timeZone } : {}),
+    };
+  }
+
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(patch),
+      signal: AbortSignal.timeout(10000),
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Calendar update error (${res.status}): ${text}`);
+  }
+  return (await res.json()) as {
+    id: string;
+    summary: string;
+    htmlLink?: string;
+  };
+}
+
+export async function deleteGoogleCalendarEvent(
+  accessToken: string,
+  eventId: string
+) {
+  if (!/^[a-zA-Z0-9_-]{3,200}$/.test(eventId)) {
+    throw new Error("Invalid Calendar event ID.");
+  }
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10000),
+    }
+  );
+  if (!res.ok && res.status !== 204 && res.status !== 410) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Calendar cancel error (${res.status}): ${text}`);
+  }
+  return { deleted: true, eventId };
 }
 
 export async function fetchYouTubeDashboard(accessToken: string): Promise<{
@@ -222,7 +377,6 @@ export async function fetchYouTubeDashboard(accessToken: string): Promise<{
     commentCount: v.statistics?.commentCount || "0",
   }));
 
-  // Fetch top comments across latest 3 videos
   const comments: YouTubeCommentItem[] = [];
   for (const video of videos.slice(0, 3)) {
     try {
@@ -282,15 +436,43 @@ export async function fetchYouTubeDashboard(accessToken: string): Promise<{
 }
 
 export async function verifyYouTubeComment(accessToken: string, id: string) {
-  if (!/^[a-zA-Z0-9_.-]{5,200}$/.test(id)) throw new Error("Invalid comment ID. Refresh comments and prepare a fresh draft.");
-  const url = new URL("https://www.googleapis.com/youtube/v3/comments"); url.searchParams.set("part", "snippet"); url.searchParams.set("id", id);
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store", signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw new Error("Could not verify this YouTube comment. Reconnect Google or refresh comments.");
-  const data = await response.json() as { items?: Array<{ id: string; snippet?: { parentId?: string; textOriginal?: string; authorDisplayName?: string } }> };
+  if (!/^[a-zA-Z0-9_.-]{5,200}$/.test(id)) {
+    throw new Error(
+      "Invalid comment ID. Refresh comments and prepare a fresh draft."
+    );
+  }
+  const url = new URL("https://www.googleapis.com/youtube/v3/comments");
+  url.searchParams.set("part", "snippet");
+  url.searchParams.set("id", id);
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) {
+    throw new Error(
+      "Could not verify this YouTube comment. Reconnect Google or refresh comments."
+    );
+  }
+  const data = (await response.json()) as {
+    items?: Array<{
+      id: string;
+      snippet?: {
+        parentId?: string;
+        textOriginal?: string;
+        authorDisplayName?: string;
+      };
+    }>;
+  };
   const comment = data.items?.find((item) => item.id === id && !item.snippet?.parentId);
-  if (!comment) throw new Error("This parent comment no longer exists or is unavailable. Refresh comments and regenerate the reply.");
+  if (!comment) {
+    throw new Error(
+      "This parent comment no longer exists or is unavailable. Refresh comments and regenerate the reply."
+    );
+  }
   return comment;
 }
+
 export async function postYouTubeCommentReply(
   accessToken: string,
   parentId: string,
@@ -316,7 +498,11 @@ export async function postYouTubeCommentReply(
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(res.status === 404 || text.includes("parentCommentNotFound") ? "The parent comment was removed or became unavailable. Refresh comments and regenerate the reply." : "YouTube did not confirm this reply. Check its permissions and the comment before trying again.");
+    throw new Error(
+      res.status === 404 || text.includes("parentCommentNotFound")
+        ? "The parent comment was removed or became unavailable. Refresh comments and regenerate the reply."
+        : "YouTube did not confirm this reply. Check its permissions and the comment before trying again."
+    );
   }
 
   return res.json();

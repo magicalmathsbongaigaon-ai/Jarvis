@@ -2,7 +2,17 @@ import { headers } from "next/headers";
 
 export function getServerEnv() {
   return {
+    aiProvider: (process.env.AI_PROVIDER?.trim().toLowerCase() || "auto") as
+      | "auto"
+      | "gemini"
+      | "openai",
     geminiApiKey: process.env.GEMINI_API_KEY?.trim() || "",
+    geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite",
+    openaiApiKey: process.env.OPENAI_API_KEY?.trim() || "",
+    openaiBaseUrl:
+      process.env.OPENAI_BASE_URL?.trim().replace(/\/+$/, "") ||
+      "https://api.openai.com/v1",
+    openaiModel: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
     elevenLabsApiKey: process.env.ELEVENLABS_API_KEY?.trim() || "",
     elevenLabsVoiceId: process.env.ELEVENLABS_VOICE_ID?.trim() || "",
     googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || "",

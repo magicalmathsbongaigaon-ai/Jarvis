@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import Script from "next/script";
 import { THEME_BOOTSTRAP } from "@/lib/appearance";
 import { PwaRegistrar } from "@/components/PwaRegistrar";
+import { JarvisStateProvider } from "@/components/JarvisStateProvider";
 import "./globals.css";
 
 const geistSans = localFont({
@@ -54,7 +55,7 @@ export default function RootLayout({
       <body className="min-h-full bg-[var(--background)] text-[var(--foreground)] hud-grid flex flex-col selection:bg-sky-500/30 selection:text-cyan-200">
         <Script id="jarvis-theme" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
         <PwaRegistrar />
-        {children}
+        <JarvisStateProvider>{children}</JarvisStateProvider>
       </body>
     </html>
   );

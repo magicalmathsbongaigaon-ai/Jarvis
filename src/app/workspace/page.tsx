@@ -20,6 +20,7 @@ import { GmailPanel } from "@/components/GmailPanel";
 import { loadLocalMemories } from "@/lib/client-storage";
 import type {
   AppStatusResponse,
+  CalendarConflict,
   CalendarEventItem,
   CommentReplyDraft,
   YouTubeChannelStats,
@@ -39,6 +40,10 @@ export default function WorkspacePage() {
 
   // Calendar state
   const [events, setEvents] = useState<CalendarEventItem[]>([]);
+  const [conflicts, setConflicts] = useState<CalendarConflict[]>([]);
+  const [suggestedSlots, setSuggestedSlots] = useState<
+    Array<{ startIso: string; endIso: string }>
+  >([]);
   const [calLoading, setCalLoading] = useState(false);
   const [calError, setCalError] = useState<string | null>(null);
   const [quickEventPrompt, setQuickEventPrompt] = useState("");
@@ -64,14 +69,18 @@ export default function WorkspacePage() {
 
     setCalLoading(true);
     setCalError(null);
-    fetch(`/api/google/calendar?tz=${encodeURIComponent(tz)}`)
+    fetch(`/api/google/calendar?tz=${encodeURIComponent(tz)}&days=7`)
       .then(async (r) => {
         const d = (await r.json()) as {
           events?: CalendarEventItem[];
+          conflicts?: CalendarConflict[];
+          suggestedSlots?: Array<{ startIso: string; endIso: string }>;
           error?: string;
         };
         if (!r.ok) throw new Error(d.error || "Calendar error");
         setEvents(d.events || []);
+        setConflicts(d.conflicts || []);
+        setSuggestedSlots(d.suggestedSlots || []);
       })
       .catch((e) => setCalError(e instanceof Error ? e.message : "Error"))
       .finally(() => setCalLoading(false));
@@ -235,12 +244,31 @@ export default function WorkspacePage() {
     }
   };
 
+  const handleCancelEventProposal = async (ev: CalendarEventItem) => {
+    setEventMessage(null);
+    setEventApproval(null);
+    const res = await fetch(
+      `/api/google/calendar?eventId=${encodeURIComponent(ev.id)}&title=${encodeURIComponent(ev.summary)}`,
+      { method: "DELETE" }
+    );
+    const data = (await res.json()) as { approvalToken?: string; error?: string };
+    if (!res.ok) {
+      setCalError(data.error || "Could not prepare event cancellation.");
+      return;
+    }
+    setEventMessage(`Confirm cancellation of "${ev.summary}"`);
+    setEventApproval(data.approvalToken || null);
+  };
+
   return (
     <div className="flex min-h-screen flex-col">
       <TopHudNav status={status} />
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6">
-        <GmailPanel hasReadAccess={Boolean(status?.hasGmailRead)} />
+        <GmailPanel
+          hasReadAccess={Boolean(status?.hasGmailRead)}
+          hasSendAccess={Boolean(status?.hasGmailSend)}
+        />
         {eventApproval && <div className="rounded-xl border border-cyan-400/30 p-4"><p className="text-sm text-cyan-100">{eventMessage}</p><ActionApproval key={eventApproval} token={eventApproval} onCancel={() => setEventApproval(null)} onComplete={() => void loadWorkspaceData()} /></div>}
         {oauthBanner && (
           <div className="rounded-xl border border-cyan-400/40 bg-sky-500/15 px-4 py-2.5 text-xs text-cyan-100">
@@ -328,7 +356,7 @@ export default function WorkspacePage() {
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 font-mono text-sm font-bold tracking-[0.14em] text-cyan-200 uppercase">
                   <Calendar className="h-4 w-4 text-cyan-400" />
-                  <span>Today&apos;s Meetings</span>
+                  <span>Upcoming Meetings (7 Days)</span>
                 </h2>
                 {calLoading && (
                   <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
@@ -365,10 +393,32 @@ export default function WorkspacePage() {
                 </div>
               )}
 
+              {conflicts.length > 0 && (
+                <div className="rounded-xl border border-amber-400/40 bg-amber-950/30 p-3 text-xs text-amber-200">
+                  {conflicts.length} scheduling conflict(s) detected: &ldquo;{conflicts[0].first.summary}&rdquo; overlaps &ldquo;{conflicts[0].second.summary}&rdquo;.
+                </div>
+              )}
+
+              {suggestedSlots.length > 0 && (
+                <div className="rounded-xl border border-sky-500/20 bg-[var(--surface-base)]/75 p-2.5 text-[11px] text-sky-300">
+                  <span className="font-mono uppercase text-cyan-300">Open 30m slots: </span>
+                  {suggestedSlots
+                    .slice(0, 2)
+                    .map((s) =>
+                      new Date(s.startIso).toLocaleString([], {
+                        weekday: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    )
+                    .join(" · ")}
+                </div>
+              )}
+
               <div className="space-y-2.5">
                 {events.length === 0 && !calLoading ? (
                   <p className="text-xs text-sky-400/80">
-                    No meetings scheduled for today/tomorrow, Boss.
+                    No meetings scheduled for the next 7 days, Boss.
                   </p>
                 ) : (
                   events.map((ev) => (
@@ -390,16 +440,27 @@ export default function WorkspacePage() {
                               })}
                         </div>
                       </div>
-                      {ev.htmlLink && (
-                        <a
-                          href={ev.htmlLink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-sky-400 hover:text-cyan-200"
-                        >
-                          <ExternalLink className="h-4 w-4" />
-                        </a>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {status?.google.hasCalendarWrite && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCancelEventProposal(ev)}
+                            className="rounded-lg border border-sky-500/30 px-2 py-1 text-[10px] text-sky-300 hover:border-red-400/60 hover:text-amber-200 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        {ev.htmlLink && (
+                          <a
+                            href={ev.htmlLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-sky-400 hover:text-cyan-200"
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                          </a>
+                        )}
+                      </div>
                     </div>
                   ))
                 )}

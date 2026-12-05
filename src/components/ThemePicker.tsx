@@ -38,8 +38,8 @@ export function ThemePicker() {
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-500/10 px-3 py-1.5 text-xs text-cyan-100 [&::-webkit-details-marker]:hidden">
         <Palette className="h-3.5 w-3.5" /> Theme
       </summary>
-      <div className="fixed left-4 right-4 top-28 z-50 mt-3 rounded-2xl border border-sky-400/35 bg-[var(--surface-panel)] p-3 shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-full sm:w-[19rem]" aria-label="Colour themes">
-        <p className="mb-3 px-1 font-mono text-xs uppercase tracking-widest text-cyan-200">Choose your atmosphere</p>
+      <div className="fixed left-4 right-4 top-28 z-50 mt-3 max-h-[75vh] overflow-y-auto rounded-2xl border border-sky-400/35 bg-[var(--surface-panel)] p-3 shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-full sm:w-[21rem]" aria-label="Colour themes">
+        <p className="mb-3 px-1 font-mono text-xs uppercase tracking-widest text-cyan-200">Choose your atmosphere (8 themes)</p>
         <div className="grid grid-cols-2 gap-2">
           {JARVIS_THEMES.map((theme) => (
             <button key={theme.id} type="button" aria-pressed={selected === theme.id}

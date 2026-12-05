@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerEnv } from "@/lib/env";
+import { getAiProviderStatus } from "@/lib/ai-provider";
 import { isAccountAllowed, isWorkspaceOwner } from "@/lib/identity";
 import { hasScope, readGoogleSession } from "@/lib/google-auth";
 import { hasServerMemoryPersistence } from "@/lib/memory-store";
@@ -8,12 +9,16 @@ import type { AppStatusResponse } from "@/lib/types";
 export async function GET() {
   const env = getServerEnv();
   const session = await readGoogleSession();
+  const aiProviders = getAiProviderStatus();
 
   const payload: AppStatusResponse = {
     ownerAllowed: isAccountAllowed(session?.email),
     isWorkspaceOwner: isWorkspaceOwner(session?.email),
     hasGmailRead: hasScope(session, "https://www.googleapis.com/auth/gmail.readonly"),
+    hasGmailSend: hasScope(session, "https://www.googleapis.com/auth/gmail.send"),
     hasGeminiKey: Boolean(env.geminiApiKey),
+    hasOpenAIKey: Boolean(env.openaiApiKey),
+    aiProviders,
     hasElevenLabs: Boolean(env.elevenLabsApiKey && env.elevenLabsVoiceId),
     hasGoogleOAuthConfig: Boolean(env.googleClientId && env.googleClientSecret),
     hasServerMemoryStore: hasServerMemoryPersistence(),

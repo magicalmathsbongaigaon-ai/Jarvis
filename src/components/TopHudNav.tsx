@@ -16,6 +16,7 @@ import {
 import type { AppStatusResponse } from "@/lib/types";
 import { JarvisLogo } from "@/components/JarvisLogo";
 import { ThemePicker } from "@/components/ThemePicker";
+import { useJarvisState } from "@/components/JarvisStateProvider";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -24,6 +25,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
   const pathname = usePathname();
+  const { snapshot } = useJarvisState();
   const [accountStatus, setAccountStatus] = useState<AppStatusResponse | null>(null);
   const currentStatus = status === undefined ? accountStatus : status;
   useEffect(() => {
@@ -85,7 +87,9 @@ export function TopHudNav({ status }: { status?: AppStatusResponse | null }) {
               J.A.R.V.I.S.
             </div>
             <div className="max-w-[220px] truncate text-[10px] font-mono tracking-[0.08em] text-sky-400/80">
-              {currentStatus?.google.email ? `${currentStatus.isWorkspaceOwner ? "Admin · " : ""}${currentStatus.google.email}` : "Personal Neural Core"}
+              {currentStatus?.google.email
+                ? `${currentStatus.isWorkspaceOwner ? "Admin · " : ""}${currentStatus.google.email}`
+                : `State · ${snapshot.state}`}
             </div>
           </div>
         </Link>

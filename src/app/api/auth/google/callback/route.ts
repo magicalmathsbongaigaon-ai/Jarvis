@@ -110,6 +110,12 @@ export async function GET(req: NextRequest) {
 
   const destination = new URL(safeReturnPath(parsedState.returnTo), baseUrl);
   destination.searchParams.set("connected", "1");
-  if (parsedState.mode === "gmail" && !tokenData.scope?.split(" ").includes("https://www.googleapis.com/auth/gmail.readonly")) destination.searchParams.set("gmail", "permission_missing");
+  const granted = tokenData.scope?.split(" ") || [];
+  if (
+    (parsedState.mode === "gmail" || parsedState.mode === "gmail_send") &&
+    !granted.includes("https://www.googleapis.com/auth/gmail.readonly")
+  ) {
+    destination.searchParams.set("gmail", "permission_missing");
+  }
   return NextResponse.redirect(destination);
 }

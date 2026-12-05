@@ -17,8 +17,17 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const rawMode = req.nextUrl.searchParams.get("mode");
   const mode =
-    req.nextUrl.searchParams.get("mode") === "login" ? "login" : req.nextUrl.searchParams.get("mode") === "gmail" ? "gmail" : req.nextUrl.searchParams.get("mode") === "write" ? "write" : "readonly";
+    rawMode === "login"
+      ? "login"
+      : rawMode === "gmail_send"
+        ? "gmail_send"
+        : rawMode === "gmail"
+          ? "gmail"
+          : rawMode === "write"
+            ? "write"
+            : "readonly";
   const returnTo = safeReturnPath(req.nextUrl.searchParams.get("next"));
   const nonce = crypto.randomBytes(16).toString("hex");
   const statePayload = JSON.stringify({ nonce, returnTo, mode });

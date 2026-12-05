@@ -34,10 +34,12 @@ const CATEGORIES: Array<{ value: MemoryCategory | "all"; label: string }> = [
   { value: "all", label: "All" },
   { value: "profile", label: "Profile" },
   { value: "goal", label: "Goals" },
+  { value: "project", label: "Projects" },
   { value: "preference", label: "Preferences" },
   { value: "person", label: "People" },
   { value: "task", label: "Tasks" },
   { value: "meeting", label: "Meetings" },
+  { value: "episodic", label: "Episodes" },
   { value: "fact", label: "Facts" },
 ];
 
