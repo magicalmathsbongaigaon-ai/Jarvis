@@ -280,3 +280,41 @@ test("paused mobile mic explains the account gate instead of silently ignoring t
   const app = setup({ paused: true, blockedReason: "Connect Google on this phone." });
   app.engine.startDirectListening(); assert.equal(app.states[4], "Connect Google on this phone."); assert.equal(app.recognizers.length, 0);
 });
+
+test("direct listening with wakeWordEnabled=false still detects commands across follow-up rerenders and stops on tap", () => {
+  const app = setup({ wakeWordEnabled: false, conversationEnabled: true });
+  app.engine.startDirectListening();
+  app.rerender();
+  assert.equal(app.states[0], true);
+  const rec = app.recognizers.at(-1);
+  rec.result("open my calendar", true);
+  app.rerender();
+  assert.notEqual(rec.aborted, true);
+  app.advance(1800);
+  assert.deepEqual(app.commands, ["open my calendar"]);
+  app.rerender();
+
+  // Tapping mic during open follow-up window stops listening cleanly
+  app.engine.startDirectListening();
+  app.rerender();
+  assert.equal(app.states[0], false);
+
+  // Tapping mic again resumes direct listening
+  app.engine.startDirectListening();
+  app.rerender();
+  assert.equal(app.states[0], true);
+});
+
+test("Hinglish TTS normalizes markdown and prefers Indian voice with natural cadence", async () => {
+  const app = setup({
+    voices: [
+      { localService: true, lang: "en-US", name: "Microsoft David" },
+      { localService: true, lang: "en-IN", name: "Microsoft Ravi" },
+    ],
+  });
+  await app.engine.speak("**Kal** 4 baje meeting set kar di hai, Boss.");
+  assert.equal(app.utterances[0].voice.name, "Microsoft Ravi");
+  assert.equal(app.utterances[0].lang, "en-IN");
+  assert.ok(!app.utterances[0].text.includes("**"));
+  assert.ok(app.utterances[0].rate <= 1.0);
+});
